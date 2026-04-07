@@ -1,13 +1,16 @@
 // Single source of truth for the game state shape.
 // Everything here must be JSON-serializable.
 
-export type CountryId = 'aravell' | 'tomerin' | 'halvern' | 'korral' | 'sevasti' | 'drun'
+export const COUNTRY_IDS = ['aravell', 'tomerin', 'halvern', 'korral', 'sevasti', 'drun'] as const
+export type CountryId = (typeof COUNTRY_IDS)[number]
 export type PlayerId = string // hotseat: same as CountryId for v0.1
 
-export type Resource = 'wheat' | 'oil' | 'steel' | 'capital'
+export const RESOURCES = ['wheat', 'oil', 'steel', 'capital'] as const
+export type Resource = (typeof RESOURCES)[number]
 export type ResourceBag = Record<Resource, number>
 
-export type Phase = 'setup' | 'convention' | 'maintenance' | 'escalation' | 'ended'
+export const PHASES = ['setup', 'convention', 'maintenance', 'escalation', 'ended'] as const
+export type Phase = (typeof PHASES)[number]
 
 export type CountryState = {
   id: CountryId
@@ -62,7 +65,7 @@ export type Offer = {
   terms: OfferTermInput
   duration: 'immediate' | 'this-round' | 'until-fulfilled'
   status: 'pending' | 'accepted' | 'declined' | 'failed'
-  responses: Record<CountryId, 'pending' | 'accept' | 'decline' | 'counter'>
+  responses: Partial<Record<CountryId, 'pending' | 'accept' | 'decline' | 'counter'>>
   counterChain: number // how many counters so far in this chain
   parentOfferId?: string
 }
@@ -82,14 +85,15 @@ export type Treaty = {
   status: 'binding' | 'fulfilled' | 'broken-voluntary' | 'broken-involuntary'
 }
 
-export type MotionKind = 'open-refugee-corridor' | 'call-the-vote' | 'recognize-border' | 'custom'
+export const MOTION_KINDS = ['open-refugee-corridor', 'call-the-vote', 'recognize-border', 'custom'] as const
+export type MotionKind = (typeof MOTION_KINDS)[number]
 
 export type Motion = {
   id: string
   proposer: CountryId
   kind: MotionKind
   description: string
-  votes: Record<CountryId, 'pending' | 'aye' | 'nay'>
+  votes: Partial<Record<CountryId, 'pending' | 'aye' | 'nay'>>
 }
 
 export type CrisisCard = {
@@ -145,7 +149,7 @@ export type GameState = {
   refugeeCorridorOpen: boolean
   callTheVotePassed: boolean
   // Countries
-  countries: Record<CountryId, CountryState>
+  countries: Partial<Record<CountryId, CountryState>>
   countryIds: CountryId[]
   // Treaties
   treaties: Treaty[]
@@ -219,3 +223,19 @@ export type Action =
   | { type: 'DEBUG_TRIGGER_TWIST' }
 
 export type CanResult = true | { reason: string }
+
+export function isCountryId(value: string): value is CountryId {
+  return COUNTRY_IDS.includes(value as CountryId)
+}
+
+export function isResource(value: string): value is Resource {
+  return RESOURCES.includes(value as Resource)
+}
+
+export function isPhase(value: string): value is Phase {
+  return PHASES.includes(value as Phase)
+}
+
+export function isMotionKind(value: string): value is MotionKind {
+  return MOTION_KINDS.includes(value as MotionKind)
+}

@@ -1,41 +1,72 @@
 import { useState } from 'react'
+import { getCountry } from '../game/lookups'
+import { RESOURCES, isCountryId, isResource } from '../game/types'
+import type { CountryId, TreatyTerm } from '../game/types'
 import { gameStore, useGameState } from '../store/gameStore'
-import type { CountryId, Resource, TreatyTerm } from '../game/types'
 
-const RES: Resource[] = ['wheat', 'oil', 'steel', 'capital']
+type TransferRow = {
+  kind: 'transfer'
+  from: CountryId
+  to: CountryId
+  resource: (typeof RESOURCES)[number]
+  amount: number
+  dueRound: number
+}
 
-type Row =
-  | { kind: 'transfer'; from: CountryId; to: CountryId; resource: Resource; amount: number; dueRound: number }
-  | { kind: 'ceasefire' }
+type Row = TransferRow | { kind: 'ceasefire' }
 
 export function TreatyDialog({ proposer, onClose }: { proposer: CountryId; onClose: () => void }) {
   const s = useGameState()
-  const others = s.countryIds.filter((id) => id !== proposer)
+  const others = s.countryIds.filter((countryId) => countryId !== proposer)
   const [signers, setSigners] = useState<CountryId[]>([proposer, ...others])
   const [rows, setRows] = useState<Row[]>([])
   const [note, setNote] = useState('')
+  const proposerCountry = getCountry(s, proposer)
 
   function addTransfer() {
-    setRows((r) => [
-      ...r,
-      { kind: 'transfer', from: proposer, to: others[0]!, resource: 'wheat', amount: 1, dueRound: s.round },
+    setRows((currentRows) => [
+      ...currentRows,
+      {
+        kind: 'transfer',
+        from: proposer,
+        to: others[0] ?? proposer,
+        resource: 'wheat',
+        amount: 1,
+        dueRound: s.round,
+      },
     ])
   }
+
   function addCeasefire() {
-    setRows((r) => [...r, { kind: 'ceasefire' }])
+    setRows((currentRows) => [...currentRows, { kind: 'ceasefire' }])
   }
-  function update(i: number, patch: Partial<Row>) {
-    setRows((r) => r.map((row, j) => (i === j ? ({ ...row, ...patch } as Row) : row)))
+
+  function updateTransfer(index: number, patch: Partial<TransferRow>) {
+    setRows((currentRows) =>
+      currentRows.map((row, rowIndex) => {
+        if (rowIndex !== index || row.kind !== 'transfer') return row
+        return { ...row, ...patch }
+      }),
+    )
   }
-  function remove(i: number) {
-    setRows((r) => r.filter((_, j) => j !== i))
+
+  function remove(index: number) {
+    setRows((currentRows) => currentRows.filter((_, rowIndex) => rowIndex !== index))
   }
 
   function submit() {
-    const terms: TreatyTerm[] = rows.map((r) => {
-      if (r.kind === 'ceasefire') return { kind: 'ceasefire', parties: signers }
-      return { kind: 'transfer', from: r.from, to: r.to, resource: r.resource, amount: r.amount, dueRound: r.dueRound }
+    const terms: TreatyTerm[] = rows.map((row) => {
+      if (row.kind === 'ceasefire') return { kind: 'ceasefire', parties: signers }
+      return {
+        kind: 'transfer',
+        from: row.from,
+        to: row.to,
+        resource: row.resource,
+        amount: row.amount,
+        dueRound: row.dueRound,
+      }
     })
+
     if (note.trim()) terms.push({ kind: 'note', text: note })
     gameStore.dispatch({ type: 'PROPOSE_TREATY', proposer, signers, terms, note })
     onClose()
@@ -54,35 +85,58 @@ export function TreatyDialog({ proposer, onClose }: { proposer: CountryId; onClo
 
         <div className="text-sm mb-2">
           <strong>SIGNERS:</strong>{' '}
-          {s.countryIds.map((c) => (
-            <label key={c} className="mr-3">
+          {s.countryIds.map((countryId) => (
+            <label key={countryId} className="mr-3">
               <input
                 type="checkbox"
-                checked={signers.includes(c)}
+                checked={signers.includes(countryId)}
                 onChange={(e) =>
-                  setSigners((prev) => (e.target.checked ? [...prev, c] : prev.filter((x) => x !== c)))
+                  setSigners((currentSigners) =>
+                    e.target.checked
+                      ? [...currentSigners, countryId]
+                      : currentSigners.filter((id) => id !== countryId),
+                  )
                 }
               />{' '}
-              {s.countries[c]!.name}
+              {getCountry(s, countryId).name}
             </label>
           ))}
         </div>
 
         <div className="space-y-2 mb-3">
-          {rows.map((row, i) => (
-            <div key={i} className="border border-[var(--line)] p-2 text-sm flex flex-wrap gap-2 items-center">
+          {rows.map((row, index) => (
+            <div
+              key={index}
+              className="border border-[var(--line)] p-2 text-sm flex flex-wrap gap-2 items-center"
+            >
               {row.kind === 'transfer' ? (
                 <>
                   <span className="kicker">Transfer</span>
-                  <select value={row.from} onChange={(e) => update(i, { from: e.target.value as CountryId })}>
-                    {s.countryIds.map((c) => (
-                      <option key={c}>{c}</option>
+                  <select
+                    value={row.from}
+                    onChange={(e) => {
+                      const value = e.target.value
+                      if (isCountryId(value)) updateTransfer(index, { from: value })
+                    }}
+                  >
+                    {s.countryIds.map((countryId) => (
+                      <option key={countryId} value={countryId}>
+                        {countryId}
+                      </option>
                     ))}
                   </select>
-                  →
-                  <select value={row.to} onChange={(e) => update(i, { to: e.target.value as CountryId })}>
-                    {s.countryIds.map((c) => (
-                      <option key={c}>{c}</option>
+                  {'->'}
+                  <select
+                    value={row.to}
+                    onChange={(e) => {
+                      const value = e.target.value
+                      if (isCountryId(value)) updateTransfer(index, { to: value })
+                    }}
+                  >
+                    {s.countryIds.map((countryId) => (
+                      <option key={countryId} value={countryId}>
+                        {countryId}
+                      </option>
                     ))}
                   </select>
                   <input
@@ -90,11 +144,19 @@ export function TreatyDialog({ proposer, onClose }: { proposer: CountryId; onClo
                     min={1}
                     className="w-14"
                     value={row.amount}
-                    onChange={(e) => update(i, { amount: parseInt(e.target.value) || 1 })}
+                    onChange={(e) => updateTransfer(index, { amount: parseInt(e.target.value, 10) || 1 })}
                   />
-                  <select value={row.resource} onChange={(e) => update(i, { resource: e.target.value as Resource })}>
-                    {RES.map((r) => (
-                      <option key={r}>{r}</option>
+                  <select
+                    value={row.resource}
+                    onChange={(e) => {
+                      const value = e.target.value
+                      if (isResource(value)) updateTransfer(index, { resource: value })
+                    }}
+                  >
+                    {RESOURCES.map((resource) => (
+                      <option key={resource} value={resource}>
+                        {resource}
+                      </option>
                     ))}
                   </select>
                   due round
@@ -104,17 +166,19 @@ export function TreatyDialog({ proposer, onClose }: { proposer: CountryId; onClo
                     max={6}
                     className="w-14"
                     value={row.dueRound}
-                    onChange={(e) => update(i, { dueRound: parseInt(e.target.value) || s.round })}
+                    onChange={(e) => updateTransfer(index, { dueRound: parseInt(e.target.value, 10) || s.round })}
                   />
                 </>
               ) : (
                 <>
                   <span className="stamp gold">CEASEFIRE</span>
-                  <span className="italic">cessation of hostilities; mutual border recognition; return of prisoners</span>
+                  <span className="italic">
+                    cessation of hostilities; mutual border recognition; return of prisoners
+                  </span>
                 </>
               )}
-              <button className="btn tiny ml-auto" onClick={() => remove(i)}>
-                ×
+              <button className="btn tiny ml-auto" onClick={() => remove(index)}>
+                x
               </button>
             </div>
           ))}
@@ -132,13 +196,13 @@ export function TreatyDialog({ proposer, onClose }: { proposer: CountryId; onClo
         <textarea
           className="w-full"
           rows={3}
-          placeholder="Hand-written note on the card…"
+          placeholder="Hand-written note on the card..."
           value={note}
           onChange={(e) => setNote(e.target.value)}
         />
 
         <div className="text-xs mt-3 italic text-[var(--ink-soft)]">
-          One Treaty token will be paid by {s.countries[proposer]!.name}. Treaty becomes binding on signature.
+          One Treaty token will be paid by {proposerCountry.name}. Treaty becomes binding on signature.
         </div>
 
         <div className="mt-4 flex justify-end gap-2">
@@ -148,7 +212,7 @@ export function TreatyDialog({ proposer, onClose }: { proposer: CountryId; onClo
           <button
             className="btn gold primary"
             onClick={submit}
-            disabled={signers.length < 2 || rows.length === 0 || s.countries[proposer]!.treatyTokens === 0}
+            disabled={signers.length < 2 || rows.length === 0 || proposerCountry.treatyTokens === 0}
           >
             Sign &amp; Pay 1 Seal
           </button>

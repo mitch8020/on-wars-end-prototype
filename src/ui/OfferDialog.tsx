@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { gameStore, useGameState } from '../store/gameStore'
+import { getCountry } from '../game/lookups'
+import { RESOURCES, isCountryId, isResource } from '../game/types'
 import type { CountryId, OfferTermInput, Resource } from '../game/types'
-
-const RES: Resource[] = ['wheat', 'oil', 'steel', 'capital']
+import { gameStore, useGameState } from '../store/gameStore'
 
 export function OfferDialog({
   proposer,
@@ -14,8 +14,8 @@ export function OfferDialog({
   onClose: () => void
 }) {
   const s = useGameState()
-  const others = s.countryIds.filter((id) => id !== proposer)
-  const [target, setTarget] = useState<CountryId>(others[0]!)
+  const others = s.countryIds.filter((countryId) => countryId !== proposer)
+  const [target, setTarget] = useState<CountryId>(others[0] ?? proposer)
   const [give, setGive] = useState<Resource>('wheat')
   const [giveAmt, setGiveAmt] = useState(1)
   const [getRes, setGetRes] = useState<Resource>('oil')
@@ -23,13 +23,17 @@ export function OfferDialog({
   const [whenOut, setWhenOut] = useState<'immediate' | number>('immediate')
   const [whenIn, setWhenIn] = useState<'immediate' | number>('immediate')
   const [note, setNote] = useState('')
+  const proposerCountry = getCountry(s, proposer)
 
   function submit() {
     const transfers: OfferTermInput['transfers'] = []
-    if (giveAmt > 0)
+    if (giveAmt > 0) {
       transfers.push({ from: proposer, to: target, resource: give, amount: giveAmt, dueRound: whenOut })
-    if (getAmt > 0)
+    }
+    if (getAmt > 0) {
       transfers.push({ from: target, to: proposer, resource: getRes, amount: getAmt, dueRound: whenIn })
+    }
+
     if (mode === 'offer') {
       gameStore.dispatch({
         type: 'TABLE_OFFER',
@@ -46,26 +50,33 @@ export function OfferDialog({
         duration: 'immediate',
       })
     }
+
     onClose()
   }
 
   return (
     <div className="scrim" onClick={onClose}>
-      <div
-        className="dossier relative max-w-xl w-full p-6"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="classification mb-4">{mode === 'offer' ? 'Tabled Offer — Convention Floor' : 'Counter-Offer — Counter Chain'}</div>
+      <div className="dossier relative max-w-xl w-full p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="classification mb-4">
+          {mode === 'offer' ? 'Tabled Offer - Convention Floor' : 'Counter-Offer - Counter Chain'}
+        </div>
         <div className="kicker mb-1">From</div>
-        <div className="h-display text-2xl mb-3">{s.countries[proposer]!.name}</div>
+        <div className="h-display text-2xl mb-3">{proposerCountry.name}</div>
 
         {mode === 'offer' && (
           <label className="block mb-3">
             <div className="kicker mb-1">Named Party</div>
-            <select value={target} onChange={(e) => setTarget(e.target.value as CountryId)} className="w-full">
-              {others.map((c) => (
-                <option key={c} value={c}>
-                  {s.countries[c]!.name}
+            <select
+              value={target}
+              onChange={(e) => {
+                const value = e.target.value
+                if (isCountryId(value)) setTarget(value)
+              }}
+              className="w-full"
+            >
+              {others.map((countryId) => (
+                <option key={countryId} value={countryId}>
+                  {getCountry(s, countryId).name}
                 </option>
               ))}
             </select>
@@ -80,20 +91,35 @@ export function OfferDialog({
                 type="number"
                 min={0}
                 value={giveAmt}
-                onChange={(e) => setGiveAmt(parseInt(e.target.value) || 0)}
+                onChange={(e) => setGiveAmt(parseInt(e.target.value, 10) || 0)}
                 className="w-16"
               />
-              <select value={give} onChange={(e) => setGive(e.target.value as Resource)}>
-                {RES.map((r) => (
-                  <option key={r}>{r}</option>
+              <select
+                value={give}
+                onChange={(e) => {
+                  const value = e.target.value
+                  if (isResource(value)) setGive(value)
+                }}
+              >
+                {RESOURCES.map((resource) => (
+                  <option key={resource} value={resource}>
+                    {resource}
+                  </option>
                 ))}
               </select>
             </div>
             <div className="kicker mt-2 mb-1">Due</div>
-            <select value={whenOut} onChange={(e) => setWhenOut(e.target.value === 'immediate' ? 'immediate' : parseInt(e.target.value))}>
+            <select
+              value={whenOut}
+              onChange={(e) =>
+                setWhenOut(e.target.value === 'immediate' ? 'immediate' : parseInt(e.target.value, 10))
+              }
+            >
               <option value="immediate">immediate</option>
-              {[1, 2, 3, 4, 5, 6].map((r) => (
-                <option key={r} value={r}>round {r}</option>
+              {[1, 2, 3, 4, 5, 6].map((round) => (
+                <option key={round} value={round}>
+                  round {round}
+                </option>
               ))}
             </select>
           </div>
@@ -105,20 +131,35 @@ export function OfferDialog({
                 type="number"
                 min={0}
                 value={getAmt}
-                onChange={(e) => setGetAmt(parseInt(e.target.value) || 0)}
+                onChange={(e) => setGetAmt(parseInt(e.target.value, 10) || 0)}
                 className="w-16"
               />
-              <select value={getRes} onChange={(e) => setGetRes(e.target.value as Resource)}>
-                {RES.map((r) => (
-                  <option key={r}>{r}</option>
+              <select
+                value={getRes}
+                onChange={(e) => {
+                  const value = e.target.value
+                  if (isResource(value)) setGetRes(value)
+                }}
+              >
+                {RESOURCES.map((resource) => (
+                  <option key={resource} value={resource}>
+                    {resource}
+                  </option>
                 ))}
               </select>
             </div>
             <div className="kicker mt-2 mb-1">Due</div>
-            <select value={whenIn} onChange={(e) => setWhenIn(e.target.value === 'immediate' ? 'immediate' : parseInt(e.target.value))}>
+            <select
+              value={whenIn}
+              onChange={(e) =>
+                setWhenIn(e.target.value === 'immediate' ? 'immediate' : parseInt(e.target.value, 10))
+              }
+            >
               <option value="immediate">immediate</option>
-              {[1, 2, 3, 4, 5, 6].map((r) => (
-                <option key={r} value={r}>round {r}</option>
+              {[1, 2, 3, 4, 5, 6].map((round) => (
+                <option key={round} value={round}>
+                  round {round}
+                </option>
               ))}
             </select>
           </div>

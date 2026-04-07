@@ -1,4 +1,5 @@
 import { SCENARIOS } from './scenarios/scenario-0'
+import { getCountry } from './lookups'
 import type { CountryState, Ending, GameState } from './types'
 
 export function checkRedLine(country: CountryState): { triggered: boolean; reason: string } {
@@ -27,7 +28,7 @@ export function checkRedLine(country: CountryState): { triggered: boolean; reaso
 export function checkAndApplyRedLines(state: GameState): GameState {
   const next: GameState = { ...state, countries: { ...state.countries } }
   for (const id of next.countryIds) {
-    const c = next.countries[id]!
+    const c = getCountry(next, id)
     if (c.redLineCrossed) continue
     const r = checkRedLine(c)
     if (r.triggered) {
@@ -60,8 +61,8 @@ export function checkSharedConditions(state: GameState): SharedStatus {
     ),
   )
   const humanitarianMet = state.refugeeCorridorOpen && state.humanitarianCorridor >= scenario.humanitarianFloor
-  const casualtiesOk = state.countryIds.every((id) => state.countries[id]!.casualties <= scenario.casualtyMax)
-  const capitalsOk = state.countryIds.every((id) => state.countries[id]!.resources.capital >= 1)
+  const casualtiesOk = state.countryIds.every((id) => getCountry(state, id).casualties <= scenario.casualtyMax)
+  const capitalsOk = state.countryIds.every((id) => getCountry(state, id).resources.capital >= 1)
   return {
     ceasefireSigned,
     humanitarianMet,
@@ -81,16 +82,17 @@ export function resolveEnding(state: GameState): Ending | null {
   }
   // Defeat: any capital at 0
   for (const id of state.countryIds) {
-    if (state.countries[id]!.resources.capital <= 0) {
+    const country = getCountry(state, id)
+    if (country.resources.capital <= 0) {
       return {
         result: 'defeat',
-        reason: `${state.countries[id]!.name}'s treasury collapsed.`,
+        reason: `${country.name}'s treasury collapsed.`,
         epilogueId: 'defeat-capital',
       }
     }
   }
   // Defeat: all treaty tokens spent and no ceasefire
-  const allTokensSpent = state.countryIds.every((id) => state.countries[id]!.treatyTokens === 0)
+  const allTokensSpent = state.countryIds.every((id) => getCountry(state, id).treatyTokens === 0)
   const shared = checkSharedConditions(state)
   if (allTokensSpent && !shared.ceasefireSigned) {
     return { result: 'defeat', reason: 'No more seals. No ceasefire.', epilogueId: 'defeat-tokens' }
@@ -111,12 +113,17 @@ export function resolveEnding(state: GameState): Ending | null {
 
   // Victory checks
   if (shared.allMet) {
-    const anyRedLine = state.countryIds.some((id) => state.countries[id]!.redLineCrossed)
+    const anyRedLine = state.countryIds.some((id) => getCountry(state, id).redLineCrossed)
     if (anyRedLine) {
-      const c = state.countryIds.find((id) => state.countries[id]!.redLineCrossed)!
+      const redLineCountryId = state.countryIds.find((id) => getCountry(state, id).redLineCrossed)
+      if (!redLineCountryId) {
+        throw new Error('Shared conditions reported a crossed red line but no country was marked.')
+      }
+
+      const redLineCountry = getCountry(state, redLineCountryId)
       return {
         result: 'stalemate',
-        reason: state.countries[c]!.redLineCrossedReason ?? 'A red line was crossed.',
+        reason: redLineCountry.redLineCrossedReason ?? 'A red line was crossed.',
         epilogueId: 'stalemate',
       }
     }

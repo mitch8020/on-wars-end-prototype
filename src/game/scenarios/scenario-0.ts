@@ -30,7 +30,8 @@ function buildScenarioDeck(): string[] {
   const ids = TUTORIAL_CRISIS.map((c) => c.id)
   // Fixed ordering: [card0, card1, card2, CONVOY, card3, card4, card5, card6]
   const without = ids.filter((id) => id !== CONVOY_CARD_ID)
-  return [without[0]!, without[1]!, without[2]!, CONVOY_CARD_ID, without[3]!, without[4]!, without[5]!, without[6]!]
+  if (without.length !== 7) throw new Error('Tutorial crisis deck is missing cards.')
+  return [without[0], without[1], without[2], CONVOY_CARD_ID, without[3], without[4], without[5], without[6]]
 }
 
 export const SCENARIO_COLD_BORDER: ScenarioDef = {
@@ -86,4 +87,8 @@ The war does not end this winter. It does not end next winter either.`,
 
 export const SCENARIOS: Record<ScenarioId, ScenarioDef> = {
   'cold-border': SCENARIO_COLD_BORDER,
+}
+
+export function isScenarioId(value: string): value is ScenarioId {
+  return value in SCENARIOS
 }

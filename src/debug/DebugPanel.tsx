@@ -1,27 +1,37 @@
 import { useEffect, useState } from 'react'
-import { gameStore, useGameMeta, useGameState } from '../store/gameStore'
+import { getCountry } from '../game/lookups'
+import { PHASES, RESOURCES } from '../game/types'
 import type { CountryId, Phase } from '../game/types'
+import { gameStore, useGameMeta, useGameState } from '../store/gameStore'
+
+const DEBUG_TABS = ['state', 'log', 'force', 'io'] as const
+const DEBUG_PHASES: Phase[] = PHASES.filter((phase) => phase !== 'setup')
+
+function isFormTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.matches('input,textarea,select')
+}
 
 export function DebugPanel() {
   const s = useGameState()
   const meta = useGameMeta()
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<'state' | 'log' | 'force' | 'io'>('state')
+  const [tab, setTab] = useState<(typeof DEBUG_TABS)[number]>('state')
   const [loadJson, setLoadJson] = useState('')
-  const [seed, setSeed] = useState(s.seed)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === '`' && !(e.target as HTMLElement)?.matches?.('input,textarea,select')) {
-        setOpen((o) => !o)
+      if (e.key === '`' && !isFormTarget(e.target)) {
+        setOpen((current) => !current)
         e.preventDefault()
       }
+
       if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
         if (e.shiftKey) gameStore.redo()
         else gameStore.undo()
         e.preventDefault()
       }
     }
+
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
@@ -42,44 +52,46 @@ export function DebugPanel() {
     <div className="fixed inset-y-0 right-0 w-[440px] z-40 dossier scanlines overflow-y-auto p-4 text-xs">
       <div className="flex justify-between items-center mb-3">
         <div className="classification flex-1">Operator Console</div>
-        <button className="btn tiny ml-2" onClick={() => setOpen(false)}>×</button>
-      </div>
-
-      <div className="flex gap-1 mb-3">
-        <button className="btn tiny" disabled={!meta.canUndo} onClick={() => gameStore.undo()}>↶ Undo</button>
-        <button className="btn tiny" disabled={!meta.canRedo} onClick={() => gameStore.redo()}>↷ Redo</button>
-        <input
-          type="number"
-          className="w-16"
-          value={seed}
-          onChange={(e) => setSeed(parseInt(e.target.value) || 0)}
-        />
-        <button
-          className="btn tiny alarm"
-          onClick={() => gameStore.newGame('cold-border', seed)}
-          title="New game with seed"
-        >
-          New
+        <button className="btn tiny ml-2" onClick={() => setOpen(false)}>
+          x
         </button>
       </div>
 
       <div className="flex gap-1 mb-3">
-        {(['state', 'log', 'force', 'io'] as const).map((t) => (
-          <button key={t} className={`btn tiny ${tab === t ? 'primary' : ''}`} onClick={() => setTab(t)}>
-            {t}
+        <button className="btn tiny" disabled={!meta.canUndo} onClick={() => gameStore.undo()}>
+          Undo
+        </button>
+        <button className="btn tiny" disabled={!meta.canRedo} onClick={() => gameStore.redo()}>
+          Redo
+        </button>
+        <span className="kicker self-center" title="Seed control disabled in online mode">
+          online · seed locked by room
+        </span>
+      </div>
+
+      <div className="flex gap-1 mb-3">
+        {DEBUG_TABS.map((nextTab) => (
+          <button
+            key={nextTab}
+            className={`btn tiny ${tab === nextTab ? 'primary' : ''}`}
+            onClick={() => setTab(nextTab)}
+          >
+            {nextTab}
           </button>
         ))}
       </div>
 
       {tab === 'state' && (
-        <pre className="text-[10px] leading-tight whitespace-pre-wrap break-all">{JSON.stringify(s, null, 2)}</pre>
+        <pre className="text-[10px] leading-tight whitespace-pre-wrap break-all">
+          {JSON.stringify(s, null, 2)}
+        </pre>
       )}
 
       {tab === 'log' && (
         <ol className="space-y-1">
-          {meta.log.slice(-30).map((a, i) => (
-            <li key={i} className="border border-[var(--line)] p-1 typewriter">
-              <strong>{a.type}</strong> {JSON.stringify(a).slice(0, 200)}
+          {meta.log.slice(-30).map((entry, index) => (
+            <li key={index} className="border border-[var(--line)] p-1 typewriter">
+              <strong>{entry.action.type}</strong> {entry.summary}
             </li>
           ))}
         </ol>
@@ -90,13 +102,13 @@ export function DebugPanel() {
           <div>
             <div className="kicker mb-1">Set Phase</div>
             <div className="flex gap-1 flex-wrap">
-              {(['convention', 'maintenance', 'escalation', 'ended'] as Phase[]).map((p) => (
+              {DEBUG_PHASES.map((phase) => (
                 <button
-                  key={p}
+                  key={phase}
                   className="btn tiny"
-                  onClick={() => gameStore.dispatch({ type: 'DEBUG_SET_PHASE', phase: p })}
+                  onClick={() => gameStore.dispatch({ type: 'DEBUG_SET_PHASE', phase })}
                 >
-                  {p}
+                  {phase}
                 </button>
               ))}
             </div>
@@ -104,21 +116,21 @@ export function DebugPanel() {
           <div>
             <div className="kicker mb-1">Set Escalation</div>
             <div className="flex gap-1 flex-wrap">
-              {[0, 2, 5, 6, 8, 10].map((n) => (
+              {[0, 2, 5, 6, 8, 10].map((value) => (
                 <button
-                  key={n}
+                  key={value}
                   className="btn tiny"
-                  onClick={() => gameStore.dispatch({ type: 'DEBUG_SET_ESCALATION', value: n })}
+                  onClick={() => gameStore.dispatch({ type: 'DEBUG_SET_ESCALATION', value })}
                 >
-                  {n}
+                  {value}
                 </button>
               ))}
             </div>
           </div>
           <div>
             <div className="kicker mb-1">Patch Country Resources</div>
-            {s.countryIds.map((cid: CountryId) => (
-              <CountryPatcher key={cid} cid={cid} />
+            {s.countryIds.map((countryId) => (
+              <CountryPatcher key={countryId} cid={countryId} />
             ))}
           </div>
           <div>
@@ -138,31 +150,23 @@ export function DebugPanel() {
             className="btn tiny"
             onClick={() => navigator.clipboard.writeText(gameStore.exportState())}
           >
-            Snapshot State → Clipboard
+            Snapshot State to Clipboard
           </button>
           <button
             className="btn tiny"
             onClick={() => navigator.clipboard.writeText(gameStore.exportLog())}
           >
-            Export Action Log → Clipboard
+            Export Action Log to Clipboard
           </button>
           <textarea
             rows={6}
             className="w-full"
-            placeholder="Paste state JSON…"
+            placeholder="(load disabled in online mode)"
             value={loadJson}
             onChange={(e) => setLoadJson(e.target.value)}
+            disabled
           />
-          <button
-            className="btn tiny primary"
-            onClick={() => {
-              try {
-                gameStore.loadState(JSON.parse(loadJson))
-              } catch (e) {
-                alert((e as Error).message)
-              }
-            }}
-          >
+          <button className="btn tiny primary" disabled title="Load disabled in online mode">
             Load State
           </button>
         </div>
@@ -173,23 +177,24 @@ export function DebugPanel() {
 
 function CountryPatcher({ cid }: { cid: CountryId }) {
   const s = useGameState()
-  const c = s.countries[cid]!
+  const country = getCountry(s, cid)
+
   return (
     <div className="border border-[var(--line)] p-1 mb-1">
-      <div className="font-bold">{c.name}</div>
+      <div className="font-bold">{country.name}</div>
       <div className="flex gap-1 flex-wrap">
-        {(['wheat', 'oil', 'steel', 'capital'] as const).map((r) => (
-          <div key={r} className="flex items-center gap-1">
-            <span>{r}</span>
+        {RESOURCES.map((resource) => (
+          <div key={resource} className="flex items-center gap-1">
+            <span>{resource}</span>
             <input
               type="number"
               className="w-12"
-              value={c.resources[r]}
+              value={country.resources[resource]}
               onChange={(e) =>
                 gameStore.dispatch({
                   type: 'DEBUG_PATCH_COUNTRY',
                   country: cid,
-                  patch: { resources: { [r]: parseInt(e.target.value) || 0 } },
+                  patch: { resources: { [resource]: parseInt(e.target.value, 10) || 0 } },
                 })
               }
             />
@@ -200,12 +205,12 @@ function CountryPatcher({ cid }: { cid: CountryId }) {
           <input
             type="number"
             className="w-12"
-            value={c.unrest}
+            value={country.unrest}
             onChange={(e) =>
               gameStore.dispatch({
                 type: 'DEBUG_PATCH_COUNTRY',
                 country: cid,
-                patch: { unrest: parseInt(e.target.value) || 0 },
+                patch: { unrest: parseInt(e.target.value, 10) || 0 },
               })
             }
           />

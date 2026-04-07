@@ -1,15 +1,15 @@
 import { COUNTRIES } from './scenarios/countries'
 import { SCENARIOS } from './scenarios/scenario-0'
-import type { CountryId, CountryState, GameState, ScenarioId } from './types'
+import type { CountryState, GameState, ScenarioId } from './types'
 import { makeRng } from './rng'
 
 export function setupGame(scenarioId: ScenarioId, seed: number): GameState {
   const scenario = SCENARIOS[scenarioId]
-  if (!scenario) throw new Error(`Unknown scenario: ${scenarioId}`)
+  if (scenario.countries.length === 0) throw new Error(`Scenario ${scenarioId} has no countries`)
 
   const rng = makeRng(seed)
 
-  const countries: Record<string, CountryState> = {}
+  const countries: GameState['countries'] = {}
   for (const id of scenario.countries) {
     const def = COUNTRIES[id]
     if (!def) throw new Error(`Country not defined: ${id}`)
@@ -34,7 +34,7 @@ export function setupGame(scenarioId: ScenarioId, seed: number): GameState {
   }
 
   // First Delegate is the first country in scenario order; UI may swap.
-  const firstDelegate = scenario.countries[0]!
+  const firstDelegate = scenario.countries[0]
 
   return {
     scenarioId,
@@ -56,7 +56,7 @@ export function setupGame(scenarioId: ScenarioId, seed: number): GameState {
     humanitarianCorridor: 0,
     refugeeCorridorOpen: false,
     callTheVotePassed: false,
-    countries: countries as Record<CountryId, CountryState>,
+    countries,
     countryIds: [...scenario.countries],
     treaties: [],
     brokenTreaties: [],

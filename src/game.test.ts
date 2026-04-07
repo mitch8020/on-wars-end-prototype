@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { reduce, setupGame } from './game'
+import { getCountry } from './game/lookups'
 
 describe('On War\'s End — game core', () => {
   it('sets up Scenario 0 deterministically', () => {
@@ -12,9 +13,9 @@ describe('On War\'s End — game core', () => {
     expect(a.escalation).toBe(2)
     expect(a.winterClock).toBe(10)
     expect(a.sessionTrack).toBe(4)
-    expect(a.countries.aravell!.resources.oil).toBe(1)
-    expect(a.countries.tomerin!.resources.wheat).toBe(1)
-    expect(a.countries.aravell!.treatyTokens).toBe(3)
+    expect(getCountry(a, 'aravell').resources.oil).toBe(1)
+    expect(getCountry(a, 'tomerin').resources.wheat).toBe(1)
+    expect(getCountry(a, 'aravell').treatyTokens).toBe(3)
   })
 
   it('seeds the [CONVOY] crisis card at deck position 4', () => {
@@ -38,8 +39,8 @@ describe('On War\'s End — game core', () => {
     expect(s.sessionTrack).toBe(3)
     s = reduce(s, { type: 'RESPOND_OFFER', from: 'tomerin', response: 'accept' })
     expect(s.pendingOffer?.status).toBe('accepted')
-    expect(s.countries.aravell!.resources.wheat).toBe(2)
-    expect(s.countries.tomerin!.resources.wheat).toBe(3)
+    expect(getCountry(s, 'aravell').resources.wheat).toBe(2)
+    expect(getCountry(s, 'tomerin').resources.wheat).toBe(3)
     s = reduce(s, {
       type: 'PROPOSE_TREATY',
       proposer: 'tomerin',
@@ -51,7 +52,7 @@ describe('On War\'s End — game core', () => {
       note: 'Oil pact',
     })
     expect(s.treaties.length).toBe(1)
-    expect(s.countries.tomerin!.treatyTokens).toBe(2)
+    expect(getCountry(s, 'tomerin').treatyTokens).toBe(2)
   })
 
   it('Counter-Offer chain caps at 3', () => {
@@ -70,7 +71,7 @@ describe('On War\'s End — game core', () => {
         terms: { transfers: [], note: `c${i}` },
         duration: 'immediate',
       })
-      expect(s.pendingOffer!.counterChain).toBe(i)
+      expect(s.pendingOffer?.counterChain).toBe(i)
     }
     expect(() =>
       reduce(s, {
@@ -113,7 +114,7 @@ describe('On War\'s End — game core', () => {
       country: 'aravell',
       patch: { resources: { oil: 0 } },
     })
-    expect(s.countries.aravell!.redLineCrossed).toBe(true)
+    expect(getCountry(s, 'aravell').redLineCrossed).toBe(true)
   })
 
   it('Winter clock + escalation meeting ends in defeat', () => {
@@ -121,5 +122,42 @@ describe('On War\'s End — game core', () => {
     s = reduce(s, { type: 'DEBUG_SET_ESCALATION', value: 10 })
     expect(s.ending?.result).toBe('defeat')
     expect(s.ending?.epilogueId).toBe('defeat-winter')
+  })
+
+  it('does not mutate earlier snapshots when pending offers or motions change', () => {
+    let offerState = setupGame('cold-border', 1)
+    offerState = reduce(offerState, {
+      type: 'TABLE_OFFER',
+      proposer: 'aravell',
+      named: ['tomerin'],
+      terms: { transfers: [], note: 'Snapshot test' },
+      duration: 'immediate',
+    })
+
+    const resolvedOfferState = reduce(offerState, {
+      type: 'RESPOND_OFFER',
+      from: 'tomerin',
+      response: 'accept',
+    })
+
+    expect(offerState.pendingOffer?.responses.tomerin).toBe('pending')
+    expect(resolvedOfferState.pendingOffer?.responses.tomerin).toBe('accept')
+
+    let motionState = setupGame('cold-border', 1)
+    motionState = reduce(motionState, {
+      type: 'CALL_MOTION',
+      proposer: 'aravell',
+      kind: 'open-refugee-corridor',
+      description: 'Snapshot test motion',
+    })
+
+    const votedMotionState = reduce(motionState, {
+      type: 'VOTE_MOTION',
+      from: 'aravell',
+      vote: 'aye',
+    })
+
+    expect(motionState.pendingMotion?.votes.aravell).toBe('pending')
+    expect(votedMotionState.pendingMotion?.votes.aravell).toBe('aye')
   })
 })
