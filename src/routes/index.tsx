@@ -23,8 +23,8 @@ function Landing() {
           <Link to="/play" className="btn primary">
             ▶ Sit at the table
           </Link>
-          <Link to="/about" className="btn">
-            About this prototype
+          <Link to="/tutorial" className="btn">
+            How to play
           </Link>
           <span className="stamp gold">v0.1 Prototype</span>
           <span className="stamp">Scenario 0 — Cold Border</span>

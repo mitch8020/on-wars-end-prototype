@@ -17,8 +17,8 @@ export default function Header() {
           <Link to="/play" className="nav-link" activeProps={{ className: 'nav-link is-active' }}>
             Play
           </Link>
-          <Link to="/about" className="nav-link" activeProps={{ className: 'nav-link is-active' }}>
-            About
+          <Link to="/tutorial" className="nav-link" activeProps={{ className: 'nav-link is-active' }}>
+            Tutorial
           </Link>
           <ThemeToggle />
         </div>
