@@ -15,7 +15,7 @@ function Tutorial() {
           a private lose condition the other side does not know. You have a clock.
         </p>
         <div className="mt-5 flex flex-wrap gap-2">
-          <Link to="/play" className="btn primary">▶ Play Scenario 0</Link>
+          <Link to="/lobby" className="btn primary">▶ Play Scenario 0</Link>
           <Link to="/" className="btn">← Home</Link>
         </div>
       </div>
@@ -143,7 +143,7 @@ function Tutorial() {
           The clock is in the corner of the room. No one is allowed to look at it. You are allowed to lie, threaten, plead, joke,
           and reconsider. You are <em>not</em> allowed to forget what your country needs to survive.
         </p>
-        <Link to="/play" className="btn primary">▶ Sit at the table</Link>
+        <Link to="/lobby" className="btn primary">▶ Sit at the table</Link>
       </div>
     </main>
   )

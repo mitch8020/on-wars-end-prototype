@@ -20,8 +20,8 @@ function Landing() {
         </p>
 
         <div className="flex flex-wrap gap-3 items-center">
-          <Link to="/play" className="btn primary">
-            ▶ Sit at the table
+          <Link to="/lobby" className="btn primary">
+            ▶ Enter the lobby
           </Link>
           <Link to="/tutorial" className="btn">
             How to play

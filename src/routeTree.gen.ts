@@ -11,7 +11,9 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as TutorialRouteImport } from './routes/tutorial'
 import { Route as PlayRouteImport } from './routes/play'
+import { Route as LobbyRouteImport } from './routes/lobby'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as PlayScenarioIdRouteImport } from './routes/play.$scenarioId'
 
 const TutorialRoute = TutorialRouteImport.update({
   id: '/tutorial',
@@ -23,39 +25,56 @@ const PlayRoute = PlayRouteImport.update({
   path: '/play',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LobbyRoute = LobbyRouteImport.update({
+  id: '/lobby',
+  path: '/lobby',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayScenarioIdRoute = PlayScenarioIdRouteImport.update({
+  id: '/$scenarioId',
+  path: '/$scenarioId',
+  getParentRoute: () => PlayRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/play': typeof PlayRoute
+  '/lobby': typeof LobbyRoute
+  '/play': typeof PlayRouteWithChildren
   '/tutorial': typeof TutorialRoute
+  '/play/$scenarioId': typeof PlayScenarioIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/play': typeof PlayRoute
+  '/lobby': typeof LobbyRoute
+  '/play': typeof PlayRouteWithChildren
   '/tutorial': typeof TutorialRoute
+  '/play/$scenarioId': typeof PlayScenarioIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/play': typeof PlayRoute
+  '/lobby': typeof LobbyRoute
+  '/play': typeof PlayRouteWithChildren
   '/tutorial': typeof TutorialRoute
+  '/play/$scenarioId': typeof PlayScenarioIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/play' | '/tutorial'
+  fullPaths: '/' | '/lobby' | '/play' | '/tutorial' | '/play/$scenarioId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/play' | '/tutorial'
-  id: '__root__' | '/' | '/play' | '/tutorial'
+  to: '/' | '/lobby' | '/play' | '/tutorial' | '/play/$scenarioId'
+  id: '__root__' | '/' | '/lobby' | '/play' | '/tutorial' | '/play/$scenarioId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  PlayRoute: typeof PlayRoute
+  LobbyRoute: typeof LobbyRoute
+  PlayRoute: typeof PlayRouteWithChildren
   TutorialRoute: typeof TutorialRoute
 }
 
@@ -75,6 +94,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/lobby': {
+      id: '/lobby'
+      path: '/lobby'
+      fullPath: '/lobby'
+      preLoaderRoute: typeof LobbyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/': {
       id: '/'
       path: '/'
@@ -82,12 +108,30 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/$scenarioId': {
+      id: '/play/$scenarioId'
+      path: '/$scenarioId'
+      fullPath: '/play/$scenarioId'
+      preLoaderRoute: typeof PlayScenarioIdRouteImport
+      parentRoute: typeof PlayRoute
+    }
   }
 }
 
+interface PlayRouteChildren {
+  PlayScenarioIdRoute: typeof PlayScenarioIdRoute
+}
+
+const PlayRouteChildren: PlayRouteChildren = {
+  PlayScenarioIdRoute: PlayScenarioIdRoute,
+}
+
+const PlayRouteWithChildren = PlayRoute._addFileChildren(PlayRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  PlayRoute: PlayRoute,
+  LobbyRoute: LobbyRoute,
+  PlayRoute: PlayRouteWithChildren,
   TutorialRoute: TutorialRoute,
 }
 export const routeTree = rootRouteImport
