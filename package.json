@@ -9,10 +9,16 @@
     "dev": "vite dev --port 3000",
     "build": "vite build",
     "preview": "vite preview",
+    "start": "node server.mjs",
+    "postinstall": "node patch-tsr.cjs",
+    "heroku-postbuild": "vite build",
     "test": "vitest run",
     "lint": "eslint",
     "format": "prettier --check .",
     "check": "prettier --write . && eslint --fix"
+  },
+  "engines": {
+    "node": "22.x"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.18",
