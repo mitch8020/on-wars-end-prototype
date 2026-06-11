@@ -1,228 +1,181 @@
-// Single source of truth for the game state shape.
-// Everything here must be JSON-serializable.
+export const RULES_VERSION = 'v1.0' as const
 
-export const COUNTRY_IDS = ['aravell', 'tomerin', 'halvern', 'korral', 'sevasti', 'drun'] as const
+export const COUNTRY_IDS = ['aravell', 'tomerin'] as const
 export type CountryId = (typeof COUNTRY_IDS)[number]
-export type PlayerId = string // hotseat: same as CountryId for v0.1
 
-export const RESOURCES = ['wheat', 'oil', 'steel', 'capital'] as const
+export const RESOURCES = ['capital', 'wheat', 'steel', 'oil'] as const
 export type Resource = (typeof RESOURCES)[number]
 export type ResourceBag = Record<Resource, number>
 
-export const PHASES = ['setup', 'convention', 'maintenance', 'escalation', 'ended'] as const
+export const PHASES = ['maintenance', 'resolution', 'negotiation', 'ended'] as const
 export type Phase = (typeof PHASES)[number]
+
+export const NEGOTIATION_STEPS = ['need', 'offer', 'claim'] as const
+export type NegotiationStep = (typeof NEGOTIATION_STEPS)[number]
+
+export type ScenarioId = 'cold-border'
+export type ConditionKind = 'win' | 'lose'
+export type PopulationSource = 'civilianPopulation' | 'military'
 
 export type CountryState = {
   id: CountryId
   name: string
-  flavor: string
+  subtitle: string
+  publicPressure: string
   resources: ResourceBag
-  unrest: number
-  casualties: number
+  civilianPopulation: number
   military: number
-  treatyTokens: number
-  walkedOut: boolean
-  // Maintenance phase tracking
-  maintenanceActionsTaken: number
-  maintenanceDone: boolean
-  // Special asset (e.g. Northern Granaries) — once per round
-  specialAssetUsedThisRound: boolean
-  // Red line
-  redLine: RedLine
-  redLineCrossed: boolean
-  redLineCrossedReason?: string
-  // Income owed (Invest action defers a resource to next round)
-  pendingIncome: Array<{ resource: Resource; amount: number }>
-  // Mobilize: casualty reduction owed next round
-  pendingCasualtyReduction: number
+  treatyTokenRevealed: boolean
+  hiddenWin: string
+  hiddenLose: string
+  revealedConditions: Partial<Record<CountryId, ConditionKind[]>>
 }
 
-export type RedLine = {
-  // Description shown to the owning player only.
-  description: string
-  // Public fiction-language hint visible to all.
-  publicHint: string
-  // Mechanical predicate id; see conditions.ts
-  kind:
-    | 'oil-zero'
-    | 'unrest-at-least-5'
-    | 'casualties-at-least-6'
-    | 'capital-zero'
-    | 'eastern-provinces-fall' // stub
-}
+export type EventCardKind =
+  | 'lose-resource'
+  | 'population-to-refugees'
+  | 'global-unrest'
+  | 'military-and-other-population-to-refugees'
+  | 'upgrade'
+  | 'gain-resources'
+  | 'reveal-condition'
 
-export type OfferTermInput = {
-  // structured terms — used in Phase B mechanically
-  transfers: Array<{ from: CountryId; to: CountryId; resource: Resource; amount: number; dueRound: number | 'immediate' }>
-  // freeform note (in-fiction)
-  note: string
-}
-
-export type Offer = {
-  id: string
-  proposer: CountryId
-  named: CountryId[] // who must respond
-  terms: OfferTermInput
-  duration: 'immediate' | 'this-round' | 'until-fulfilled'
-  status: 'pending' | 'accepted' | 'declined' | 'failed'
-  responses: Partial<Record<CountryId, 'pending' | 'accept' | 'decline' | 'counter'>>
-  counterChain: number // how many counters so far in this chain
-  parentOfferId?: string
-}
-
-export type TreatyTerm =
-  | { kind: 'transfer'; from: CountryId; to: CountryId; resource: Resource; amount: number; dueRound: number }
-  | { kind: 'ceasefire'; parties: CountryId[] }
-  | { kind: 'corridor-aid-commitment'; by: CountryId; amount: number; dueRound: number }
-  | { kind: 'note'; text: string }
-
-export type Treaty = {
-  id: string
-  signers: CountryId[]
-  terms: TreatyTerm[]
-  note: string // freeform written-on-card text
-  signedRound: number
-  status: 'binding' | 'fulfilled' | 'broken-voluntary' | 'broken-involuntary'
-}
-
-export const MOTION_KINDS = ['open-refugee-corridor', 'call-the-vote', 'recognize-border', 'custom'] as const
-export type MotionKind = (typeof MOTION_KINDS)[number]
-
-export type Motion = {
-  id: string
-  proposer: CountryId
-  kind: MotionKind
-  description: string
-  votes: Partial<Record<CountryId, 'pending' | 'aye' | 'nay'>>
-}
-
-export type CrisisCard = {
+export type EventCard = {
   id: string
   title: string
-  body: string
-  // simple effect tags resolved in escalation step
-  effects: Effect[]
+  kind: EventCardKind
+  resource?: Resource
+  amount?: number
+  count: number
+  text: string
 }
 
-export type Effect =
-  | { kind: 'unrest-all'; amount: number }
-  | { kind: 'unrest-target'; target: 'highest-military' | 'lowest-capital' | 'all'; amount: number }
-  | { kind: 'casualty-all'; amount: number }
-  | { kind: 'casualty-target'; target: 'highest-military'; amount: number }
-  | { kind: 'oil-all'; amount: number }
-  | { kind: 'wheat-all'; amount: number }
-  | { kind: 'capital-all'; amount: number }
-  | { kind: 'humanitarian-corridor'; amount: number }
-  | { kind: 'escalation'; amount: number }
-  | { kind: 'narrative'; text: string }
-  | { kind: 'convoy-warning' } // foreshadowing only
-  | { kind: 'open-provocations' } // narrative — twist envelope handles real opening
+export type GlobalDisasterKind = 'famine' | 'energy-crisis' | 'stock-market-crash' | 'pandemic'
 
-export type Ending = {
-  result: 'victory' | 'stalemate' | 'defeat' | 'partial'
-  reason: string
-  epilogueId: string
+export type GlobalDisasterCard = {
+  id: string
+  title: string
+  kind: GlobalDisasterKind
+  requirement: number
+  resource?: Resource
+  text: string
 }
 
-export type ScenarioId = 'cold-border'
-
-export type GameState = {
-  scenarioId: ScenarioId
-  seed: number
-  rngState: number
-  round: number
-  maxRounds: number
-  phase: Phase
-  // Convention
-  firstDelegate: CountryId
-  activeDelegate: CountryId
-  delegateOrder: CountryId[]
-  sessionTrack: number
-  sessionMax: number
-  consecutiveYields: number
-  pendingOffer: Offer | null
-  pendingMotion: Motion | null
-  // Tracks
-  escalation: number
-  winterClock: number // for Cold Border: separate marker counting down from 10
-  humanitarianCorridor: number
-  refugeeCorridorOpen: boolean
-  callTheVotePassed: boolean
-  // Countries
-  countries: Partial<Record<CountryId, CountryState>>
-  countryIds: CountryId[]
-  // Treaties
-  treaties: Treaty[]
-  brokenTreaties: Treaty[]
-  // Decks
-  crisisDeck: string[] // card ids, top = index 0
-  crisisDiscard: string[]
-  provocationDeck: string[]
-  provocationDiscard: string[]
-  provocationsOpen: boolean
-  // Twist
-  twistEnvelopeOpened: boolean
-  // Log
-  log: ActionLogEntry[]
-  // Resolution
-  ending: Ending | null
-  // ID generator
-  nextId: number
+export type UpgradeChoice = {
+  from: Resource
+  amount: number
 }
+
+export type EventChoice =
+  | { kind: 'none' }
+  | { kind: 'gain'; resources: ResourceBag }
+  | { kind: 'upgrade'; choices: UpgradeChoice[] }
+  | { kind: 'target-country'; target: CountryId }
+  | { kind: 'reveal-condition'; target: CountryId; payWith: PopulationSource; condition: ConditionKind }
+
+export type MaintenanceAction =
+  | { kind: 'skip' }
+  | { kind: 'mobilize' }
+  | { kind: 'invest'; resource: Exclude<Resource, 'capital'> }
+  | { kind: 'aid' }
+  | { kind: 'trade'; from: Resource; to: Resource; amount: number }
+
+export type ResolutionPayment = {
+  resources: ResourceBag
+  civilianPopulation: number
+  military: number
+}
+
+export type ResolutionContribution = {
+  country: CountryId
+  militaryLoss: number
+  disaster: ResolutionPayment
+}
+
+export type NegotiationNeed =
+  | { kind: 'resource'; resource: Resource }
+  | { kind: 'treaty-token' }
 
 export type ActionLogEntry = {
   index: number
   round: number
   phase: Phase
   actor?: CountryId
-  action: Action
   summary: string
 }
 
-// =====================================================================
-// Actions
-// =====================================================================
+export type Ending = {
+  result: 'victory' | 'defeat'
+  reason: string
+  epilogue: string
+}
+
+export type GameState = {
+  rulesVersion: typeof RULES_VERSION
+  scenarioId: ScenarioId
+  seed: number
+  rngState: number
+  round: number
+  maxRounds: number
+  phase: Phase
+  firstPlayer: CountryId
+  activeCountry: CountryId
+  countryOrder: CountryId[]
+  countries: Record<CountryId, CountryState>
+  refugeePool: number
+  globalUnrest: number
+  eventDeck: string[]
+  eventDiscard: string[]
+  hands: Record<CountryId, string[]>
+  globalDisasterDeck: string[]
+  globalDisasterDiscard: string[]
+  currentDisaster: GlobalDisasterCard | null
+  maintenanceTurnsTaken: Record<CountryId, number>
+  resolutionContributions: Partial<Record<CountryId, ResolutionContribution>>
+  negotiationStep: NegotiationStep | null
+  negotiationNeeds: Partial<Record<CountryId, NegotiationNeed>>
+  negotiationOffers: Partial<Record<CountryId, ResourceBag>>
+  negotiationClaims: Partial<Record<CountryId, ResourceBag>>
+  collectivePool: ResourceBag
+  ending: Ending | null
+  log: ActionLogEntry[]
+}
+
+export type CountryView = Omit<CountryState, 'hiddenWin' | 'hiddenLose' | 'revealedConditions'> & {
+  hiddenWin?: string
+  hiddenLose?: string
+  revealedToViewer: ConditionKind[]
+  canRevealTreatyToken: boolean
+}
+
+export type GameView = Omit<GameState, 'countries' | 'hands'> & {
+  countries: Record<CountryId, CountryView>
+  hand: EventCard[]
+  viewerCountry: CountryId | null
+}
 
 export type Action =
-  // Setup
   | { type: 'NEW_GAME'; scenarioId: ScenarioId; seed: number }
-  // Convention
-  | { type: 'TABLE_OFFER'; proposer: CountryId; named: CountryId[]; terms: OfferTermInput; duration: Offer['duration'] }
-  | { type: 'COUNTER_OFFER'; from: CountryId; terms: OfferTermInput; duration: Offer['duration'] }
-  | { type: 'RESPOND_OFFER'; from: CountryId; response: 'accept' | 'decline' }
-  | { type: 'PROPOSE_TREATY'; proposer: CountryId; signers: CountryId[]; terms: TreatyTerm[]; note: string }
-  | { type: 'CALL_MOTION'; proposer: CountryId; kind: MotionKind; description: string }
-  | { type: 'VOTE_MOTION'; from: CountryId; vote: 'aye' | 'nay' }
-  | { type: 'YIELD'; from: CountryId }
-  | { type: 'WALK_OUT'; from: CountryId }
-  | { type: 'ADJOURN_CONVENTION' }
-  // Maintenance
-  | { type: 'M_MOBILIZE'; from: CountryId }
-  | { type: 'M_INVEST'; from: CountryId; resource: Resource }
-  | { type: 'M_AID'; from: CountryId; target: 'self' | 'corridor' }
-  | { type: 'M_INTELLIGENCE'; from: CountryId }
-  | { type: 'M_STAND_DOWN'; from: CountryId }
-  | { type: 'M_USE_SPECIAL_ASSET'; from: CountryId }
-  | { type: 'M_DECLARE_DONE'; from: CountryId }
-  // Escalation
-  | { type: 'BEGIN_ESCALATION' }
-  | { type: 'RESOLVE_CRISIS' }
-  | { type: 'RESOLVE_PROVOCATION' }
-  | { type: 'OPEN_TWIST_ENVELOPE' }
-  | { type: 'ADVANCE_ROUND' }
-  // Debug
   | {
-      type: 'DEBUG_PATCH_COUNTRY'
+      type: 'TAKE_MAINTENANCE_TURN'
       country: CountryId
-      patch: Partial<Pick<CountryState, 'unrest' | 'casualties' | 'military' | 'treatyTokens' | 'redLineCrossed'>> & {
-        resources?: Partial<ResourceBag>
-      }
+      eventCardId: string
+      eventChoice: EventChoice
+      maintenanceAction: MaintenanceAction
     }
-  | { type: 'DEBUG_SET_PHASE'; phase: Phase }
-  | { type: 'DEBUG_SET_ESCALATION'; value: number }
-  | { type: 'DEBUG_TRIGGER_TWIST' }
+  | { type: 'SUBMIT_RESOLUTION_CONTRIBUTION'; country: CountryId; militaryLoss: number; disaster: ResolutionPayment }
+  | { type: 'DECLARE_NEED'; country: CountryId; resource: Resource }
+  | { type: 'REVEAL_TREATY_TOKEN'; country: CountryId }
+  | { type: 'OFFER_RESOURCES'; country: CountryId; resources: ResourceBag }
+  | { type: 'CLAIM_RESOURCES'; country: CountryId; resources: ResourceBag }
+  | { type: 'DEBUG_PATCH_STATE'; patch: Partial<Pick<GameState, 'round' | 'globalUnrest' | 'refugeePool' | 'phase'>> }
+  | { type: 'DEBUG_PATCH_COUNTRY'; country: CountryId; resources?: Partial<ResourceBag>; civilianPopulation?: number; military?: number }
 
 export type CanResult = true | { reason: string }
+
+export function emptyResourceBag(): ResourceBag {
+  return { capital: 0, wheat: 0, steel: 0, oil: 0 }
+}
 
 export function isCountryId(value: string): value is CountryId {
   return COUNTRY_IDS.includes(value as CountryId)
@@ -232,10 +185,6 @@ export function isResource(value: string): value is Resource {
   return RESOURCES.includes(value as Resource)
 }
 
-export function isPhase(value: string): value is Phase {
-  return PHASES.includes(value as Phase)
-}
-
-export function isMotionKind(value: string): value is MotionKind {
-  return MOTION_KINDS.includes(value as MotionKind)
+export function isScenarioId(value: string): value is ScenarioId {
+  return value === 'cold-border'
 }

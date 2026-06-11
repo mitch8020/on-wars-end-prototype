@@ -12,7 +12,7 @@ function LobbyPage() {
     <IdentityGate
       secondaryAction={
         <Link to="/" className="btn">
-          Return Home
+          Home
         </Link>
       }
     >
@@ -37,21 +37,17 @@ function LobbyView() {
 
   useEffect(() => {
     void refresh()
-    const id = window.setInterval(() => void refresh(), 4000)
-    return () => window.clearInterval(id)
+    const timer = window.setInterval(() => void refresh(), 4000)
+    return () => window.clearInterval(timer)
   }, [])
 
   async function claim(scenarioId: ScenarioId, seat: CountryId) {
     setBusy(`${scenarioId}:${seat}`)
     setError(null)
     try {
-      const view = await api.claimSeat(scenarioId, seat)
-      // If after claim the game is in progress, jump to it.
-      if (view.status === 'in-progress' || view.yourSeat) {
-        await navigate({ to: '/play/$scenarioId', params: { scenarioId } })
-        return
-      }
-      await refresh()
+      const room = await api.claimSeat(scenarioId, seat)
+      if (room.yourSeat) await navigate({ to: '/play/$scenarioId', params: { scenarioId } })
+      else await refresh()
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -61,6 +57,7 @@ function LobbyView() {
 
   async function leave(scenarioId: ScenarioId) {
     setBusy(`${scenarioId}:leave`)
+    setError(null)
     try {
       await api.leaveSeat(scenarioId)
       await refresh()
@@ -72,93 +69,65 @@ function LobbyView() {
   }
 
   return (
-    <main className="page-wrap pt-10 pb-20">
-      <div className="dossier p-8 mb-6">
-        <div className="classification mb-4">Convention Lobby — Open Scenarios</div>
-        <h1 className="h-display text-5xl mb-2 leading-[0.95]">Pick a chair.</h1>
-        <p className="typewriter text-sm max-w-2xl text-[var(--ink-soft)]">
-          Each scenario has a fixed number of delegations. Claim one to take that country&apos;s seat. When every chair is filled, the
-          Convention begins automatically.
-        </p>
-      </div>
+    <main className="page-wrap flow">
+      <section className="hero-panel">
+        <div>
+          <div className="kicker">Scenario Lobby</div>
+          <h1>Claim a chair.</h1>
+          <p>Scenario 0 starts as soon as Aravell and Tomerin are both held by delegates.</p>
+        </div>
+        <Link to="/" className="btn">
+          Home
+        </Link>
+      </section>
 
-      {error && <div className="dossier p-3 mb-4 border-l-4 border-[var(--alarm)] typewriter text-sm">{error}</div>}
+      {error && <p className="error">{error}</p>}
+      {!rooms && <p className="notice">Loading scenarios...</p>}
 
-      {!rooms && <div className="kicker">Loading scenarios…</div>}
-
-      <div className="space-y-4">
-        {rooms?.map((room) => {
-          const isFull = room.full
-          const youHold = !!room.yourSeat
-          const locked = isFull && !youHold
-          return (
-            <div key={room.scenarioId} className="dossier p-6 relative">
-              <div className="flex items-start justify-between flex-wrap gap-3 mb-3">
-                <div>
-                  <div className="kicker mb-1">{room.status === 'in-progress' ? 'In Session' : room.status === 'ended' ? 'Concluded' : 'Lobby'}</div>
-                  <h2 className="h-display text-3xl">{room.scenarioName}</h2>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {room.status === 'in-progress' && <span className="stamp">Session In Progress</span>}
-                  {room.status === 'ended' && <span className="stamp">Archived</span>}
-                  {locked && <span className="stamp">Full — Locked</span>}
-                  {youHold && (
-                    <Link
-                      to="/play/$scenarioId"
-                      params={{ scenarioId: room.scenarioId }}
-                      className="btn primary tiny"
-                    >
-                      → Enter The Room
-                    </Link>
-                  )}
-                </div>
+      <div className="flow">
+        {rooms?.map((room) => (
+          <section key={room.scenarioId} className="panel">
+            <div className="panel-head">
+              <div>
+                <div className="kicker">{room.status}</div>
+                <h2>{room.scenarioName}</h2>
               </div>
-
-              <p className="typewriter text-xs text-[var(--ink-soft)] max-w-3xl whitespace-pre-line line-clamp-3 mb-4">
-                {room.briefing.split('\n')[0]}
-              </p>
-
-              <div className="grid sm:grid-cols-2 gap-2">
-                {room.seats.map((seat) => {
-                  const taken = !!seat.playerId
-                  const yours = seat.isYou
-                  const disabled = (taken && !yours) || (locked && !yours) || busy === `${room.scenarioId}:${seat.countryId}`
-                  return (
-                    <div
-                      key={seat.countryId}
-                      className={`dossier p-3 flex items-center justify-between ${yours ? 'border-l-4 border-[var(--gold)]' : ''}`}
-                    >
-                      <div>
-                        <div className="kicker">{seat.countryName}</div>
-                        <div className="text-sm typewriter">
-                          {taken ? (yours ? `${seat.playerName} (you)` : seat.playerName) : <em>Empty seat</em>}
-                        </div>
-                      </div>
-                      {yours ? (
-                        <button
-                          className="btn alarm tiny"
-                          onClick={() => leave(room.scenarioId)}
-                          disabled={busy === `${room.scenarioId}:leave`}
-                        >
-                          Release seat
-                        </button>
-                      ) : (
-                        <button
-                          className="btn primary tiny"
-                          disabled={disabled}
-                          onClick={() => claim(room.scenarioId, seat.countryId)}
-                          title={disabled && taken ? 'Taken' : disabled && locked ? 'Game full' : ''}
-                        >
-                          Claim
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
+              {room.yourSeat && (
+                <Link to="/play/$scenarioId" params={{ scenarioId: room.scenarioId }} className="btn primary">
+                  Enter room
+                </Link>
+              )}
             </div>
-          )
-        })}
+            <p className="quiet">{room.briefing.split('\n')[0]}</p>
+            <div className="seat-list">
+              {room.seats.map((seat) => {
+                const taken = !!seat.playerId
+                const busyKey = `${room.scenarioId}:${seat.countryId}`
+                return (
+                  <div key={seat.countryId} className={`seat-card ${seat.isYou ? 'held' : ''}`}>
+                    <div>
+                      <strong>{seat.countryName}</strong>
+                      <span>{taken ? `${seat.playerName}${seat.isYou ? ' (you)' : ''}` : 'Empty seat'}</span>
+                    </div>
+                    {seat.isYou ? (
+                      <button className="btn tiny" onClick={() => leave(room.scenarioId)} disabled={busy === `${room.scenarioId}:leave`}>
+                        Release
+                      </button>
+                    ) : (
+                      <button
+                        className="btn primary tiny"
+                        onClick={() => claim(room.scenarioId, seat.countryId)}
+                        disabled={taken || room.status !== 'lobby' || busy === busyKey}
+                      >
+                        Claim
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        ))}
       </div>
     </main>
   )

@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { DebugPanel } from '../debug/DebugPanel'
-import { SCENARIOS, isScenarioId } from '../game/scenarios/scenario-0'
-import { isCountryId } from '../game/types'
+import { SCENARIOS } from '../game/scenarios/scenario-0'
+import { isCountryId, isScenarioId } from '../game/types'
 import type { ScenarioId } from '../game/types'
-import { gameStore, useGameMeta, useGameState } from '../store/gameStore'
+import { gameStore, useGameSlice } from '../store/gameStore'
 import { CountryBoard } from '../ui/CountryBoard'
-import { ConventionPanel } from '../ui/ConventionPanel'
 import { EndingScreen } from '../ui/EndingScreen'
-import { EscalationPanel } from '../ui/EscalationPanel'
 import { IdentityGate } from '../ui/IdentityGate'
 import { MaintenancePanel } from '../ui/MaintenancePanel'
-import { EscalationTrack, HumanitarianTrack, SessionTrack } from '../ui/Tracks'
+import { NegotiationPanel } from '../ui/NegotiationPanel'
+import { ResolutionPanel } from '../ui/ResolutionPanel'
+import { RulesReference } from '../ui/RulesReference'
+import { GameStatusBar } from '../ui/Tracks'
 
 export const Route = createFileRoute('/play/$scenarioId')({ component: PlayPage })
 
@@ -24,188 +25,173 @@ function PlayPage() {
 }
 
 function PlayInner() {
-  const { scenarioId } = Route.useParams()
-  const s = useGameState()
-  const meta = useGameMeta()
+  const params = Route.useParams()
   const [briefingOpen, setBriefingOpen] = useState(true)
 
-  if (!isScenarioId(scenarioId)) {
+  if (!isScenarioId(params.scenarioId)) {
     return (
-      <main className="page-wrap pt-10">
-        <div className="dossier p-6">
-          <div className="classification mb-3">Unknown Scenario</div>
-          <Link to="/lobby" className="btn">
+      <main className="page-wrap flow">
+        <section className="panel">
+          <div className="classification">Unknown Scenario</div>
+          <Link to="/lobby" className="btn primary">
             Back to lobby
           </Link>
-        </div>
+        </section>
       </main>
     )
   }
 
-  const sid: ScenarioId = scenarioId
-  const scenario = SCENARIOS[sid]
+  return <BoundPlayPage scenarioId={params.scenarioId} briefingOpen={briefingOpen} setBriefingOpen={setBriefingOpen} />
+}
+
+function BoundPlayPage({
+  scenarioId,
+  briefingOpen,
+  setBriefingOpen,
+}: {
+  scenarioId: ScenarioId
+  briefingOpen: boolean
+  setBriefingOpen: (open: boolean) => void
+}) {
+  const { state, room, status, error } = useGameSlice()
+  const scenario = SCENARIOS[scenarioId]
 
   useEffect(() => {
-    void gameStore.bind(sid)
+    void gameStore.bind(scenarioId)
     return () => gameStore.unbind()
-  }, [sid])
+  }, [scenarioId])
 
-  if (meta.status === 'loading') {
+  if (status === 'loading') {
     return (
-      <main className="page-wrap pt-20 text-center">
-        <div className="kicker">Connecting to the room...</div>
+      <main className="page-wrap flow">
+        <p className="notice">Connecting to the room...</p>
       </main>
     )
   }
 
-  const room = meta.room
   if (!room) {
     return (
-      <main className="page-wrap pt-20">
-        <div className="dossier p-6">
-          <div className="kicker">Loading...</div>
-        </div>
+      <main className="page-wrap flow">
+        <section className="panel">
+          <p className="notice">Loading room.</p>
+        </section>
       </main>
     )
   }
 
-  if (!room.yourSeat) {
+  if (!room.yourSeat || !isCountryId(room.yourSeat)) {
     return (
-      <main className="page-wrap pt-10">
-        <div className="dossier p-6">
-          <div className="classification mb-4">No Seat Held</div>
-          <p className="typewriter text-sm mb-4">
-            You do not currently hold a seat in this scenario. Visit the lobby to claim one.
-          </p>
+      <main className="page-wrap flow">
+        <section className="panel">
+          <div className="classification">No Seat Held</div>
+          <p className="quiet">Claim Aravell or Tomerin in the lobby before entering the scenario room.</p>
           <Link to="/lobby" className="btn primary">
             Go to lobby
           </Link>
-        </div>
+        </section>
       </main>
     )
   }
 
   if (room.status === 'lobby') {
     return (
-      <main className="page-wrap pt-10">
-        <div className="dossier p-8">
-          <div className="classification mb-4">Convention Pending - Waiting For Delegations</div>
-          <h1 className="h-display text-4xl mb-2">{room.scenarioName}</h1>
-          <p className="typewriter text-sm mb-4 text-[var(--ink-soft)]">
-            The room will open the moment every chair is filled. You hold the {room.yourSeat} seat.
-          </p>
-          <ul className="mb-4 space-y-1 typewriter text-sm">
-            {room.seats.map((seat) => (
-              <li key={seat.countryId}>
-                <strong>{seat.countryName}:</strong>{' '}
-                {seat.playerName ? seat.playerName + (seat.isYou ? ' (you)' : '') : <em>empty</em>}
-              </li>
-            ))}
-          </ul>
+      <main className="page-wrap flow">
+        <section className="panel">
+          <div className="classification">Waiting For Delegations</div>
+          <h1>{room.scenarioName}</h1>
+          <p className="quiet">The game starts automatically when both seats are claimed.</p>
+          <SeatList />
           <Link to="/lobby" className="btn">
             Back to lobby
           </Link>
-        </div>
+        </section>
       </main>
     )
   }
 
-  const viewer = isCountryId(room.yourSeat) ? room.yourSeat : null
-
   return (
-    <main className="page-wrap pt-6 pb-20">
+    <main className="page-wrap flow play-page">
       {briefingOpen && (
-        <div className="scrim" onClick={() => setBriefingOpen(false)}>
-          <div className="dossier max-w-2xl w-full p-8" onClick={(e) => e.stopPropagation()}>
-            <div className="classification mb-4">Scenario Briefing - Read Aloud</div>
-            <h1 className="h-display text-4xl mb-3">{scenario.name}</h1>
-            <p className="typewriter text-sm whitespace-pre-line leading-relaxed">{scenario.briefing}</p>
-            <div className="mt-5 flex justify-between items-center">
-              <span className="stamp">You are {viewer}</span>
-              <button className="btn primary" onClick={() => setBriefingOpen(false)}>
-                Sit at the table
-              </button>
-            </div>
-          </div>
+        <div className="scrim">
+          <section className="panel briefing-panel">
+            <div className="classification">Scenario Briefing - Read Aloud</div>
+            <h1>{scenario.name}</h1>
+            <p className="epilogue">{scenario.briefing}</p>
+            <button className="btn primary" onClick={() => setBriefingOpen(false)}>
+              Sit at the table
+            </button>
+          </section>
         </div>
       )}
 
-      <div className="dossier p-4 mb-4 flex items-center justify-between flex-wrap gap-3">
+      <section className="hero-panel">
         <div>
-          <div className="kicker">On War&apos;s End - {room.scenarioName}</div>
-          <h1 className="h-display text-2xl leading-none mt-1">You are {viewer}</h1>
+          <div className="kicker">On War&apos;s End v1.0</div>
+          <h1>{scenario.name}</h1>
+          <p>You are {state.countries[room.yourSeat].name}. End the war before the table fails a shared requirement.</p>
         </div>
-        <div className="flex items-end gap-6">
-          <SessionTrack />
-          <EscalationTrack />
-          <HumanitarianTrack />
-        </div>
-        <div className="flex items-center gap-2">
-          <Link to="/lobby" className="btn tiny">
-            Lobby
-          </Link>
-        </div>
-      </div>
+        <Link to="/lobby" className="btn">
+          Lobby
+        </Link>
+      </section>
 
-      <div className="grid lg:grid-cols-[1fr_360px] gap-4">
-        <div className="space-y-4">
-          {s.phase === 'convention' && <ConventionPanel />}
-          {s.phase === 'maintenance' && <MaintenancePanel />}
-          {s.phase === 'escalation' && <EscalationPanel />}
+      <GameStatusBar />
+
+      <div className="play-grid">
+        <div className="flow">
+          {state.phase === 'maintenance' && <MaintenancePanel />}
+          {state.phase === 'resolution' && <ResolutionPanel />}
+          {state.phase === 'negotiation' && <NegotiationPanel />}
+          <RulesReference />
+          <ActionLog />
         </div>
-        <div className="space-y-4">
-          {s.countryIds.map((countryId) => (
-            <CountryBoard key={countryId} countryId={countryId} viewerId={viewer} />
+        <aside className="flow">
+          {state.countryOrder.map((countryId) => (
+            <CountryBoard key={countryId} countryId={countryId} />
           ))}
-        </div>
+        </aside>
       </div>
 
-      <div className="dossier p-4 mt-4">
-        <div className="classification mb-3">Treaty Ledger</div>
-        {s.treaties.length === 0 ? (
-          <p className="text-sm italic text-[var(--ink-soft)]">No treaties signed.</p>
-        ) : (
-          <div className="grid sm:grid-cols-2 gap-3">
-            {s.treaties.map((treaty) => (
-              <div key={treaty.id} className="treaty-card">
-                <div className="flex items-center justify-between mb-1">
-                  <div className="kicker">Treaty · r{treaty.signedRound}</div>
-                  <span className="seal" style={{ width: 26, height: 26, fontSize: '0.55rem' }}>
-                    ⌖
-                  </span>
-                </div>
-                <div className="text-xs">
-                  <div>
-                    <strong>SIGNED:</strong> {treaty.signers.join(', ')}
-                  </div>
-                  <ul className="mt-1 space-y-0.5">
-                    {treaty.terms.map((term, index) => (
-                      <li key={index}>
-                        {term.kind === 'transfer' &&
-                          `${term.from} -> ${term.to}: ${term.amount} ${term.resource} (r${term.dueRound})`}
-                        {term.kind === 'ceasefire' && `* CEASEFIRE: ${term.parties.join(' / ')}`}
-                        {term.kind === 'note' && `"${term.text}"`}
-                        {term.kind === 'corridor-aid-commitment' &&
-                          `${term.by} aid corridor +${term.amount} (r${term.dueRound})`}
-                      </li>
-                    ))}
-                  </ul>
-                  {treaty.note && <div className="italic mt-1">"{treaty.note}"</div>}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {meta.error && (
-        <div className="dossier p-3 mt-4 border-l-4 border-[var(--alarm)] typewriter text-sm">
-          {meta.error}
-        </div>
-      )}
-
+      {error && <p className="error">{error}</p>}
       <EndingScreen />
       <DebugPanel />
     </main>
+  )
+}
+
+function SeatList() {
+  const { room } = useGameSlice()
+  if (!room) return null
+  return (
+    <div className="seat-list">
+      {room.seats.map((seat) => (
+        <div key={seat.countryId} className="seat-card">
+          <strong>{seat.countryName}</strong>
+          <span>{seat.playerName ? `${seat.playerName}${seat.isYou ? ' (you)' : ''}` : 'Empty'}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ActionLog() {
+  const { state } = useGameSlice()
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <div className="kicker">Table Log</div>
+          <h2>Recent actions</h2>
+        </div>
+      </div>
+      <ol className="log-list">
+        {state.log.slice(-8).map((entry) => (
+          <li key={entry.index}>
+            <span>R{entry.round}</span>
+            {entry.summary}
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }

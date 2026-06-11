@@ -1,615 +1,415 @@
+import { getFinalRoundLoss, getImmediateLoss, getMilitaryLossRequirement, getVictory } from './conditions'
+import { SCENARIOS, getEventCard } from './scenarios/scenario-0'
+import { setupGame, startNextRound } from './setup'
+import { RESOURCES, emptyResourceBag } from './types'
 import type {
   Action,
-  ActionLogEntry,
   CountryId,
   CountryState,
-  CrisisCard,
-  Effect,
+  EventChoice,
   GameState,
-  Motion,
-  Offer,
+  MaintenanceAction,
   Resource,
-  Treaty,
-  TreatyTerm,
+  ResourceBag,
+  ResolutionPayment,
 } from './types'
-import { RESOURCES } from './types'
-import { canPerform } from './validators'
-import { setupGame } from './setup'
-import { checkAndApplyRedLines, resolveEnding } from './conditions'
-import { TUTORIAL_CRISIS } from './scenarios/crisis-tutorial'
-import { PROVOCATIONS } from './scenarios/provocations'
-import { SCENARIOS } from './scenarios/scenario-0'
-import { runInvariants } from './invariants'
-import { getCountry } from './lookups'
+import {
+  addBags,
+  checkMaintenanceAction,
+  emptyPayment,
+  resolutionTotalsMet,
+  subtractBags,
+  upgradeTarget,
+  canPerform,
+} from './validators'
 
-const ALL_CARDS_BY_ID: Partial<Record<string, CrisisCard>> = Object.fromEntries(
-  [...TUTORIAL_CRISIS, ...PROVOCATIONS].map((c) => [c.id, c]),
-)
-
-export function getCard(id: string): CrisisCard {
-  const c = ALL_CARDS_BY_ID[id]
-  if (!c) throw new Error(`Unknown card id: ${id}`)
-  return c
-}
-
-function nextId(state: GameState): [number, GameState] {
-  const id = state.nextId
-  return [id, { ...state, nextId: id + 1 }]
-}
-
-function log(state: GameState, action: Action, summary: string, actor?: CountryId): GameState {
-  const entry: ActionLogEntry = {
-    index: state.log.length,
-    round: state.round,
-    phase: state.phase,
-    actor,
-    action,
-    summary,
-  }
-  return { ...state, log: [...state.log, entry] }
-}
-
-function cloneOffer(offer: Offer | null): Offer | null {
-  if (!offer) return null
-
+function cloneCountry(country: CountryState): CountryState {
   return {
-    ...offer,
-    named: [...offer.named],
-    terms: {
-      ...offer.terms,
-      transfers: offer.terms.transfers.map((transfer) => ({ ...transfer })),
-    },
-    responses: { ...offer.responses },
+    ...country,
+    resources: { ...country.resources },
+    revealedConditions: Object.fromEntries(
+      Object.entries(country.revealedConditions).map(([countryId, conditions]) => [countryId, [...conditions]]),
+    ) as CountryState['revealedConditions'],
   }
 }
 
-function cloneMotion(motion: Motion | null): Motion | null {
-  if (!motion) return null
-
-  return {
-    ...motion,
-    votes: { ...motion.votes },
-  }
-}
-
-function clone(state: GameState): GameState {
-  const countries: GameState['countries'] = {}
-  for (const id of state.countryIds) {
-    const country = getCountry(state, id)
-    countries[id] = {
-      ...country,
-      resources: { ...country.resources },
-      pendingIncome: country.pendingIncome.map((income) => ({ ...income })),
-    }
-  }
-
+function cloneState(state: GameState): GameState {
   return {
     ...state,
-    countries,
-    pendingOffer: cloneOffer(state.pendingOffer),
-    pendingMotion: cloneMotion(state.pendingMotion),
-    treaties: state.treaties.map((t) => ({ ...t, terms: t.terms.map((term) => ({ ...term })) })),
-    brokenTreaties: state.brokenTreaties.map((t) => ({ ...t })),
-    crisisDeck: [...state.crisisDeck],
-    crisisDiscard: [...state.crisisDiscard],
-    provocationDeck: [...state.provocationDeck],
-    provocationDiscard: [...state.provocationDiscard],
-    log: [...state.log],
+    countries: {
+      aravell: cloneCountry(state.countries.aravell),
+      tomerin: cloneCountry(state.countries.tomerin),
+    },
+    eventDeck: [...state.eventDeck],
+    eventDiscard: [...state.eventDiscard],
+    hands: {
+      aravell: [...state.hands.aravell],
+      tomerin: [...state.hands.tomerin],
+    },
+    globalDisasterDeck: [...state.globalDisasterDeck],
+    globalDisasterDiscard: [...state.globalDisasterDiscard],
+    currentDisaster: state.currentDisaster ? { ...state.currentDisaster } : null,
+    maintenanceTurnsTaken: { ...state.maintenanceTurnsTaken },
+    resolutionContributions: Object.fromEntries(
+      Object.entries(state.resolutionContributions).map(([countryId, contribution]) => [
+        countryId,
+        {
+          ...contribution,
+          disaster: {
+            resources: { ...contribution.disaster.resources },
+            civilianPopulation: contribution.disaster.civilianPopulation,
+            military: contribution.disaster.military,
+          },
+        },
+      ]),
+    ) as GameState['resolutionContributions'],
+    negotiationNeeds: { ...state.negotiationNeeds },
+    negotiationOffers: Object.fromEntries(
+      Object.entries(state.negotiationOffers).map(([countryId, bag]) => [countryId, { ...bag }]),
+    ) as GameState['negotiationOffers'],
+    negotiationClaims: Object.fromEntries(
+      Object.entries(state.negotiationClaims).map(([countryId, bag]) => [countryId, { ...bag }]),
+    ) as GameState['negotiationClaims'],
+    collectivePool: { ...state.collectivePool },
+    ending: state.ending ? { ...state.ending } : null,
+    log: state.log.map((entry) => ({ ...entry })),
   }
 }
 
-function spendResources(c: CountryState, cost: Partial<Record<Resource, number>>): CountryState {
-  const r: CountryState['resources'] = { ...c.resources }
-  for (const resource of RESOURCES) {
-    const amount = cost[resource]
-    if (amount !== undefined) r[resource] -= amount
+function log(state: GameState, summary: string, actor?: CountryId): GameState {
+  return {
+    ...state,
+    log: [
+      ...state.log,
+      {
+        index: state.log.length,
+        round: state.round,
+        phase: state.phase,
+        actor,
+        summary,
+      },
+    ],
   }
-  return { ...c, resources: r }
-}
-function gainResource(c: CountryState, res: Resource, amount: number): CountryState {
-  return { ...c, resources: { ...c.resources, [res]: c.resources[res] + amount } }
 }
 
-function requirePendingOffer(state: GameState): Offer {
-  const offer = state.pendingOffer
-  if (!offer) throw new Error('Expected a pending offer.')
-  return offer
+function spendResources(country: CountryState, cost: Partial<ResourceBag>): CountryState {
+  const resources = { ...country.resources }
+  for (const resource of RESOURCES) resources[resource] -= cost[resource] ?? 0
+  return { ...country, resources }
 }
 
-function requirePendingMotion(state: GameState): Motion {
-  const motion = state.pendingMotion
-  if (!motion) throw new Error('Expected a pending motion.')
-  return motion
+function gainResources(country: CountryState, gain: Partial<ResourceBag>): CountryState {
+  const resources = { ...country.resources }
+  for (const resource of RESOURCES) resources[resource] += gain[resource] ?? 0
+  return { ...country, resources }
 }
 
-function passDelegate(state: GameState): GameState {
-  const order = state.delegateOrder.filter((id) => !getCountry(state, id).walkedOut)
-  if (order.length === 0) return { ...state, sessionTrack: 0 }
-  const idx = order.indexOf(state.activeDelegate)
-  const next = order[(idx + 1) % order.length]
-  return { ...state, activeDelegate: next }
+function removeOneCard(hand: string[], cardId: string): string[] {
+  const index = hand.indexOf(cardId)
+  if (index < 0) throw new Error('Card is not in hand.')
+  return [...hand.slice(0, index), ...hand.slice(index + 1)]
 }
 
-function spendSession(state: GameState): GameState {
-  return { ...state, sessionTrack: Math.max(0, state.sessionTrack - 1) }
+function nextCountryWithPending(state: GameState, completed: Partial<Record<CountryId, unknown>>): CountryId | null {
+  const startIndex = state.countryOrder.indexOf(state.activeCountry)
+  for (let offset = 1; offset <= state.countryOrder.length; offset++) {
+    const candidate = state.countryOrder[(startIndex + offset) % state.countryOrder.length]
+    if (!completed[candidate]) return candidate
+  }
+  return null
 }
 
-// =====================================================================
-// Reducer
-// =====================================================================
+function nextMaintenanceCountry(state: GameState, current: CountryId): CountryId | null {
+  const startIndex = state.countryOrder.indexOf(current)
+  for (let offset = 1; offset <= state.countryOrder.length; offset++) {
+    const candidate = state.countryOrder[(startIndex + offset) % state.countryOrder.length]
+    if (state.maintenanceTurnsTaken[candidate] < 5) return candidate
+  }
+  return null
+}
+
+function applyEvent(state: GameState, countryId: CountryId, cardId: string, choice: EventChoice): GameState {
+  const card = getEventCard(cardId)
+  let country = state.countries[countryId]
+  const next = state
+
+  if (card.kind === 'lose-resource' && card.resource) {
+    country = {
+      ...country,
+      resources: {
+        ...country.resources,
+        [card.resource]: Math.max(0, country.resources[card.resource] - 1),
+      },
+    }
+    next.countries[countryId] = country
+    return log(next, `${country.name} resolves ${card.title}.`, countryId)
+  }
+
+  if (card.kind === 'population-to-refugees') {
+    const moved = Math.min(card.amount ?? 0, country.civilianPopulation)
+    next.countries[countryId] = { ...country, civilianPopulation: country.civilianPopulation - moved }
+    next.refugeePool += moved
+    return log(next, `${country.name} moves ${moved} Population to the Refugee Pool.`, countryId)
+  }
+
+  if (card.kind === 'global-unrest') {
+    next.globalUnrest = Math.max(0, next.globalUnrest + (card.amount ?? 0))
+    return log(next, `${card.title} resolves. Global Unrest is now ${next.globalUnrest}.`, countryId)
+  }
+
+  if (card.kind === 'military-and-other-population-to-refugees') {
+    if (choice.kind !== 'target-country') throw new Error('Target country choice required.')
+    const target = next.countries[choice.target]
+    next.countries[countryId] = { ...country, military: country.military - 1 }
+    next.countries[choice.target] = { ...target, civilianPopulation: target.civilianPopulation - 1 }
+    next.refugeePool += 1
+    return log(next, `${country.name} loses 1 Military and displaces 1 ${target.name} Population.`, countryId)
+  }
+
+  if (card.kind === 'gain-resources') {
+    if (choice.kind !== 'gain') throw new Error('Gain choice required.')
+    next.countries[countryId] = gainResources(country, choice.resources)
+    return log(next, `${country.name} gains resources from ${card.title}.`, countryId)
+  }
+
+  if (card.kind === 'upgrade') {
+    if (choice.kind !== 'upgrade') throw new Error('Upgrade choice required.')
+    let upgraded = country
+    for (const upgrade of choice.choices) {
+      const to = upgradeTarget(upgrade.from)
+      upgraded = spendResources(upgraded, { [upgrade.from]: upgrade.amount })
+      upgraded = gainResources(upgraded, { [to]: upgrade.amount })
+    }
+    next.countries[countryId] = upgraded
+    return log(next, `${country.name} resolves ${card.title}.`, countryId)
+  }
+
+  if (card.kind === 'reveal-condition') {
+    if (choice.kind !== 'reveal-condition') throw new Error('Reveal choice required.')
+    const revealed = new Set(country.revealedConditions[choice.target] ?? [])
+    revealed.add(choice.condition)
+    const paidCountry =
+      choice.payWith === 'civilianPopulation'
+        ? { ...country, civilianPopulation: country.civilianPopulation - 1 }
+        : { ...country, military: country.military - 1 }
+    next.countries[countryId] = {
+      ...paidCountry,
+      revealedConditions: {
+        ...paidCountry.revealedConditions,
+        [choice.target]: Array.from(revealed),
+      },
+    }
+    return log(next, `${country.name} reveals a hidden ${choice.condition} condition to ${next.countries[choice.target].name}.`, countryId)
+  }
+
+  return log(next, `${country.name} resolves ${card.title}.`, countryId)
+}
+
+function applyMaintenanceAction(state: GameState, countryId: CountryId, action: MaintenanceAction): GameState {
+  let country = state.countries[countryId]
+  const next = state
+
+  if (action.kind === 'skip') return log(next, `${country.name} skips their Maintenance action.`, countryId)
+  if (action.kind === 'mobilize') {
+    country = spendResources(country, { steel: 1, oil: 1 })
+    next.countries[countryId] = {
+      ...country,
+      civilianPopulation: country.civilianPopulation - 1,
+      military: country.military + 3,
+    }
+    return log(next, `${country.name} mobilizes: -1 Steel, -1 Oil, -1 Civilian Population, +3 Military.`, countryId)
+  }
+  if (action.kind === 'invest') {
+    country = spendResources(country, { capital: 2 })
+    const gain = action.resource === 'wheat' ? 5 : action.resource === 'steel' ? 4 : 3
+    next.countries[countryId] = gainResources(country, { [action.resource]: gain })
+    return log(next, `${country.name} invests in ${action.resource}.`, countryId)
+  }
+  if (action.kind === 'aid') {
+    country = spendResources(country, { wheat: 1, capital: 1 })
+    const claimed = Math.min(3, next.refugeePool)
+    next.countries[countryId] = { ...country, civilianPopulation: country.civilianPopulation + claimed }
+    next.refugeePool -= claimed
+    return log(next, `${country.name} claims ${claimed} Refugees through Aid.`, countryId)
+  }
+  if (action.from === 'capital') {
+    const rate = action.to === 'wheat' ? 1 : action.to === 'steel' ? 2 : 3
+    country = spendResources(country, { capital: action.amount * rate })
+    next.countries[countryId] = gainResources(country, { [action.to]: action.amount })
+    return log(next, `${country.name} trades Capital for ${action.to}.`, countryId)
+  }
+  const rate = action.from === 'wheat' ? 1 : action.from === 'steel' ? 2 : 3
+  country = spendResources(country, { [action.from]: action.amount })
+  next.countries[countryId] = gainResources(country, { capital: action.amount * rate })
+  return log(next, `${country.name} trades ${action.from} for Capital.`, countryId)
+}
+
+function spendResolutionPayment(country: CountryState, militaryLoss: number, disaster: ResolutionPayment): CountryState {
+  const afterResources = spendResources(country, disaster.resources)
+  return {
+    ...afterResources,
+    civilianPopulation: afterResources.civilianPopulation - disaster.civilianPopulation,
+    military: afterResources.military - militaryLoss - disaster.military,
+  }
+}
+
+function allCountriesCompleted<T>(state: GameState, map: Partial<Record<CountryId, T>>): boolean {
+  return state.countryOrder.every((countryId) => map[countryId] !== undefined)
+}
+
+function finalize(state: GameState): GameState {
+  if (state.ending) return state
+  const immediateLoss = getImmediateLoss(state)
+  if (immediateLoss) return { ...state, phase: 'ended', ending: immediateLoss }
+  const victory = getVictory(state)
+  if (victory) return { ...state, phase: 'ended', ending: victory }
+  return state
+}
 
 export function reduce(state: GameState, action: Action): GameState {
   const can = canPerform(state, action)
-  if (can !== true)
-    throw new Error(`Illegal action ${action.type}: ${can.reason}`)
+  if (can !== true) throw new Error(`Illegal action ${action.type}: ${can.reason}`)
 
-  let s = clone(state)
+  if (action.type === 'NEW_GAME') return setupGame(action.scenarioId, action.seed)
+
+  let next = cloneState(state)
 
   switch (action.type) {
-    case 'NEW_GAME':
-      return runInvariants(setupGame(action.scenarioId, action.seed))
-
-    // ---- Convention -------------------------------------------------
-    case 'TABLE_OFFER': {
-      const [id, ns] = nextId(s)
-      s = ns
-      const responses: Offer['responses'] = {}
-      for (const c of action.named) responses[c] = 'pending'
-      const offer: Offer = {
-        id: `offer-${id}`,
-        proposer: action.proposer,
-        named: [...action.named],
-        terms: { ...action.terms, transfers: action.terms.transfers.map((t) => ({ ...t })) },
-        duration: action.duration,
-        status: 'pending',
-        responses,
-        counterChain: 0,
+    case 'TAKE_MAINTENANCE_TURN': {
+      next.hands[action.country] = removeOneCard(next.hands[action.country], action.eventCardId)
+      next.eventDiscard.push(action.eventCardId)
+      next = applyEvent(next, action.country, action.eventCardId, action.eventChoice)
+      next = finalize(next)
+      if (!next.ending) {
+        const actionAllowed = checkMaintenanceAction(next, action.country, action.maintenanceAction)
+        if (actionAllowed !== true) throw new Error(`Illegal Maintenance action after Event card: ${actionAllowed.reason}`)
+        next = applyMaintenanceAction(next, action.country, action.maintenanceAction)
       }
-      s.pendingOffer = offer
-      s = spendSession(s)
-      s.consecutiveYields = 0
-      s = log(s, action, `${action.proposer} tables an offer to ${action.named.join(', ')}.`, action.proposer)
-      s = passDelegate(s)
-      return finalize(s)
-    }
-    case 'COUNTER_OFFER': {
-      const [id, ns] = nextId(s)
-      s = ns
-      const old = requirePendingOffer(s)
-      const responses: Offer['responses'] = {}
-      // The proposer of the original now becomes the responder
-      const newNamed = [old.proposer]
-      for (const c of newNamed) responses[c] = 'pending'
-      const offer: Offer = {
-        id: `offer-${id}`,
-        proposer: action.from,
-        named: newNamed,
-        terms: { ...action.terms, transfers: action.terms.transfers.map((t) => ({ ...t })) },
-        duration: action.duration,
-        status: 'pending',
-        responses,
-        counterChain: old.counterChain + 1,
-        parentOfferId: old.id,
+      next.maintenanceTurnsTaken[action.country] += 1
+      const following = nextMaintenanceCountry(next, action.country)
+      if (following) {
+        next.activeCountry = following
+      } else if (!next.ending) {
+        next.phase = 'resolution'
+        next.activeCountry = next.firstPlayer
+        next = log(next, `Maintenance ends. Resolution begins. Military Loss Requirement is ${getMilitaryLossRequirement(next)}.`)
       }
-      s.pendingOffer = offer
-      s = spendSession(s)
-      s.consecutiveYields = 0
-      s = log(s, action, `${action.from} counter-offers (chain ${offer.counterChain}/3).`, action.from)
-      // Counter does not pass delegate — chain returns to original proposer to respond
-      return finalize(s)
+      return finalize(next)
     }
-    case 'RESPOND_OFFER': {
-      const o = requirePendingOffer(s)
-      o.responses[action.from] = action.response
-      const allResponded = o.named.every((countryId) => {
-        const response = o.responses[countryId]
-        return response !== undefined && response !== 'pending'
-      })
-      if (allResponded) {
-        const allAccept = o.named.every((countryId) => o.responses[countryId] === 'accept')
-        if (allAccept) {
-          // Apply immediate transfers now (offers are non-binding but immediate effects DO move).
-          for (const t of o.terms.transfers) {
-            if (t.dueRound === 'immediate') {
-              const from = getCountry(s, t.from)
-              const to = getCountry(s, t.to)
-              if (from.resources[t.resource] >= t.amount) {
-                s.countries[t.from] = spendResources(from, { [t.resource]: t.amount })
-                s.countries[t.to] = gainResource(to, t.resource, t.amount)
-              }
-            }
-          }
-          o.status = 'accepted'
-          s = log(s, action, `Offer accepted by ${action.from}.`, action.from)
-        } else {
-          o.status = 'declined'
-          s.pendingOffer = null
-          s = log(s, action, `Offer declined.`, action.from)
-        }
+    case 'SUBMIT_RESOLUTION_CONTRIBUTION': {
+      next.countries[action.country] = spendResolutionPayment(next.countries[action.country], action.militaryLoss, action.disaster)
+      next.resolutionContributions[action.country] = {
+        country: action.country,
+        militaryLoss: action.militaryLoss,
+        disaster: {
+          resources: { ...action.disaster.resources },
+          civilianPopulation: action.disaster.civilianPopulation,
+          military: action.disaster.military,
+        },
+      }
+      next = log(next, `${next.countries[action.country].name} submits Resolution contributions.`, action.country)
+      const following = nextCountryWithPending(next, next.resolutionContributions)
+      if (following) {
+        next.activeCountry = following
+      } else if (resolutionTotalsMet(next)) {
+        next.phase = 'negotiation'
+        next.negotiationStep = 'need'
+        next.activeCountry = next.firstPlayer
+        next = log(next, 'Resolution requirements were met. Negotiation begins.')
       } else {
-        s = log(s, action, `${action.from} responds: ${action.response}.`, action.from)
+        next.phase = 'ended'
+        next.ending = {
+          result: 'defeat',
+          reason: 'The table failed the Resolution requirements.',
+          epilogue: SCENARIOS[next.scenarioId].endings.collapse,
+        }
       }
-      // Responding is free — does NOT spend a session step (responses are part of the offer flow).
-      // The active delegate doesn't change either.
-      return finalize(s)
+      return finalize(next)
     }
-    case 'PROPOSE_TREATY': {
-      const proposer = getCountry(s, action.proposer)
-      s.countries[action.proposer] = { ...proposer, treatyTokens: proposer.treatyTokens - 1 }
-      const [id, ns] = nextId(s)
-      s = ns
-      const treaty: Treaty = {
-        id: `treaty-${id}`,
-        signers: [...action.signers],
-        terms: action.terms.map((t): TreatyTerm => ({ ...t })),
-        note: action.note,
-        signedRound: s.round,
-        status: 'binding',
+    case 'DECLARE_NEED': {
+      next.negotiationNeeds[action.country] = { kind: 'resource', resource: action.resource }
+      next = log(next, `${next.countries[action.country].name} needs ${action.resource}.`, action.country)
+      const following = nextCountryWithPending(next, next.negotiationNeeds)
+      if (following) next.activeCountry = following
+      else {
+        next.negotiationStep = 'offer'
+        next.activeCountry = next.firstPlayer
+        next = log(next, 'Need Step ends. Offer Step begins.')
       }
-      s.treaties.push(treaty)
-      // Apply immediate (current-round) transfers right now
-      for (const term of treaty.terms) {
-        if (term.kind === 'transfer' && term.dueRound <= s.round) {
-          const from = getCountry(s, term.from)
-          const to = getCountry(s, term.to)
-          if (from.resources[term.resource] >= term.amount) {
-            s.countries[term.from] = spendResources(from, { [term.resource]: term.amount })
-            s.countries[term.to] = gainResource(to, term.resource, term.amount)
+      return finalize(next)
+    }
+    case 'REVEAL_TREATY_TOKEN': {
+      next.countries[action.country] = { ...next.countries[action.country], treatyTokenRevealed: true }
+      next.negotiationNeeds[action.country] = { kind: 'treaty-token' }
+      next = log(next, `${next.countries[action.country].name} reveals their Treaty Token.`, action.country)
+      const victory = getVictory(next)
+      if (victory) return { ...next, phase: 'ended', ending: victory }
+      const following = nextCountryWithPending(next, next.negotiationNeeds)
+      if (following) next.activeCountry = following
+      else {
+        next.negotiationStep = 'offer'
+        next.activeCountry = next.firstPlayer
+        next = log(next, 'Need Step ends. Offer Step begins.')
+      }
+      return finalize(next)
+    }
+    case 'OFFER_RESOURCES': {
+      const country = next.countries[action.country]
+      next.countries[action.country] = spendResources(country, action.resources)
+      next.negotiationOffers[action.country] = { ...action.resources }
+      next.collectivePool = addBags(next.collectivePool, action.resources)
+      next = log(next, `${country.name} offers resources to the collective pool.`, action.country)
+      const following = nextCountryWithPending(next, next.negotiationOffers)
+      if (following) next.activeCountry = following
+      else {
+        next.negotiationStep = 'claim'
+        next.activeCountry = next.firstPlayer
+        next = log(next, 'Offer Step ends. Claim Step begins.')
+      }
+      return finalize(next)
+    }
+    case 'CLAIM_RESOURCES': {
+      const country = next.countries[action.country]
+      next.countries[action.country] = gainResources(country, action.resources)
+      next.collectivePool = subtractBags(next.collectivePool, action.resources)
+      next.negotiationClaims[action.country] = { ...action.resources }
+      next = log(next, `${country.name} claims resources from the collective pool.`, action.country)
+      const following = nextCountryWithPending(next, next.negotiationClaims)
+      if (following) return finalize({ ...next, activeCountry: following })
+
+      for (const resource of RESOURCES) {
+        let remaining = next.collectivePool[resource]
+        for (const countryId of next.countryOrder) {
+          if (remaining <= 0) break
+          const offered = next.negotiationOffers[countryId]?.[resource] ?? 0
+          const returned = Math.min(offered, remaining)
+          if (returned > 0) {
+            next.countries[countryId] = gainResources(next.countries[countryId], { [resource]: returned })
+            remaining -= returned
           }
         }
       }
-      // Clear any pending offer that this treaty resolves
-      s.pendingOffer = null
-      s = spendSession(s)
-      s.consecutiveYields = 0
-      const isCeasefire = treaty.terms.some((t) => t.kind === 'ceasefire')
-      s = log(
-        s,
-        action,
-        `${action.proposer} proposes ${isCeasefire ? 'a CEASEFIRE TREATY' : 'a treaty'} signed by ${treaty.signers.join(', ')}.`,
-        action.proposer,
-      )
-      s = passDelegate(s)
-      return finalize(s)
+      next.collectivePool = emptyResourceBag()
+      const finalRoundLoss = getFinalRoundLoss(next)
+      if (finalRoundLoss) return { ...next, phase: 'ended', ending: finalRoundLoss }
+      next = startNextRound(next)
+      return finalize(next)
     }
-    case 'CALL_MOTION': {
-      const [id, ns] = nextId(s)
-      s = ns
-      const votes: Motion['votes'] = {}
-      for (const c of s.countryIds) if (!getCountry(s, c).walkedOut) votes[c] = 'pending'
-      const motion: Motion = {
-        id: `motion-${id}`,
-        proposer: action.proposer,
-        kind: action.kind,
-        description: action.description,
-        votes,
-      }
-      s.pendingMotion = motion
-      s = spendSession(s)
-      s.consecutiveYields = 0
-      s = log(s, action, `${action.proposer} calls motion: ${action.description}`, action.proposer)
-      s = passDelegate(s)
-      return finalize(s)
+    case 'DEBUG_PATCH_STATE': {
+      next = { ...next, ...action.patch }
+      return finalize(log(next, '[debug] patched global state'))
     }
-    case 'VOTE_MOTION': {
-      const m = requirePendingMotion(s)
-      m.votes[action.from] = action.vote
-      const votingCountries = s.countryIds.filter((countryId) => m.votes[countryId] !== undefined)
-      const allVoted = votingCountries.every((countryId) => m.votes[countryId] !== 'pending')
-      if (allVoted) {
-        const passed = votingCountries.every((countryId) => m.votes[countryId] === 'aye')
-        if (passed) {
-          s = log(s, action, `MOTION PASSED: ${m.description}`)
-          if (m.kind === 'open-refugee-corridor') {
-            s.refugeeCorridorOpen = true
-          } else if (m.kind === 'call-the-vote') {
-            s.callTheVotePassed = true
-          }
-        } else {
-          s = log(s, action, `Motion failed. Escalation +1.`)
-          s.escalation += 1
-        }
-        s.pendingMotion = null
-      } else {
-        s = log(s, action, `${action.from} votes ${action.vote}.`, action.from)
-      }
-      return finalize(s)
-    }
-    case 'YIELD': {
-      s = spendSession(s)
-      s.consecutiveYields += 1
-      s = log(s, action, `${action.from} yields.`, action.from)
-      s = passDelegate(s)
-      return finalize(s)
-    }
-    case 'WALK_OUT': {
-      const c = getCountry(s, action.from)
-      s.countries[action.from] = { ...c, walkedOut: true }
-      s.escalation += 1
-      s = log(s, action, `${action.from} WALKS OUT. Escalation +1.`, action.from)
-      s = passDelegate(s)
-      return finalize(s)
-    }
-    case 'ADJOURN_CONVENTION': {
-      return finalize(beginMaintenance(s))
-    }
-
-    // ---- Maintenance -----------------------------------------------
-    case 'M_MOBILIZE': {
-      let c = getCountry(s, action.from)
-      c = spendResources(c, { steel: 1, capital: 1 })
-      c = { ...c, military: c.military + 1, unrest: c.unrest + 1, pendingCasualtyReduction: c.pendingCasualtyReduction + 1 }
-      c = { ...c, maintenanceActionsTaken: c.maintenanceActionsTaken + 1 }
-      s.countries[action.from] = c
-      s = log(s, action, `${action.from} mobilizes.`, action.from)
-      return finalize(s)
-    }
-    case 'M_INVEST': {
-      let c = getCountry(s, action.from)
-      c = spendResources(c, { capital: 2 })
-      c = { ...c, pendingIncome: [...c.pendingIncome, { resource: action.resource, amount: 1 }] }
-      c = { ...c, maintenanceActionsTaken: c.maintenanceActionsTaken + 1 }
-      s.countries[action.from] = c
-      s = log(s, action, `${action.from} invests in ${action.resource}.`, action.from)
-      return finalize(s)
-    }
-    case 'M_AID': {
-      let c = getCountry(s, action.from)
-      c = spendResources(c, { wheat: 1, capital: 1 })
-      c = { ...c, maintenanceActionsTaken: c.maintenanceActionsTaken + 1 }
-      s.countries[action.from] = c
-      if (action.target === 'corridor') s.humanitarianCorridor += 1
-      s = log(s, action, `${action.from} sends aid to the ${action.target}.`, action.from)
-      return finalize(s)
-    }
-    case 'M_INTELLIGENCE': {
-      let c = getCountry(s, action.from)
-      c = spendResources(c, { capital: 1 })
-      c = { ...c, maintenanceActionsTaken: c.maintenanceActionsTaken + 1 }
-      s.countries[action.from] = c
-      s = log(s, action, `${action.from} runs intelligence (peeks top 2 crisis).`, action.from)
-      return finalize(s)
-    }
-    case 'M_STAND_DOWN': {
-      let c = getCountry(s, action.from)
-      c = { ...c, military: Math.max(0, c.military - 1), unrest: Math.max(0, c.unrest - 1) }
-      c = { ...c, maintenanceActionsTaken: c.maintenanceActionsTaken + 1 }
-      s.countries[action.from] = c
-      s = log(s, action, `${action.from} stands down.`, action.from)
-      return finalize(s)
-    }
-    case 'M_USE_SPECIAL_ASSET': {
-      let c = getCountry(s, action.from)
-      const asset = c.id === 'aravell' ? 'northern-granaries' : c.id === 'tomerin' ? 'refineries' : null
-      if (asset === 'northern-granaries') {
-        c = spendResources(c, { wheat: 2 })
-        c = gainResource(c, 'capital', 1)
-      } else if (asset === 'refineries') {
-        c = spendResources(c, { oil: 2 })
-        c = gainResource(c, 'steel', 1)
-      }
-      c = { ...c, specialAssetUsedThisRound: true }
-      s.countries[action.from] = c
-      s = log(s, action, `${action.from} uses special asset.`, action.from)
-      return finalize(s)
-    }
-    case 'M_DECLARE_DONE': {
-      const c = getCountry(s, action.from)
-      s.countries[action.from] = { ...c, maintenanceDone: true }
-      s = log(s, action, `${action.from} declares maintenance done.`, action.from)
-      // Auto-advance to escalation if all done
-      if (s.countryIds.every((id) => getCountry(s, id).maintenanceDone)) {
-        s.phase = 'escalation'
-      }
-      return finalize(s)
-    }
-
-    // ---- Escalation -------------------------------------------------
-    case 'BEGIN_ESCALATION': {
-      s.phase = 'escalation'
-      return finalize(s)
-    }
-    case 'RESOLVE_CRISIS': {
-      s.escalation += 1
-      s.winterClock -= 1 // Cold Border: Winter Clock ticks down each Escalation Step
-      const cardId = s.crisisDeck.shift()
-      if (cardId) {
-        const card = getCard(cardId)
-        s.crisisDiscard.push(cardId)
-        s = applyCardEffects(s, card.effects)
-        s = log(s, action, `Crisis: ${card.title}`)
-      }
-      // Check twist trigger
-      const scenario = SCENARIOS[s.scenarioId]
-      if (!s.twistEnvelopeOpened && s.escalation >= scenario.twistEscalationTrigger) {
-        s.twistEnvelopeOpened = true
-        s.provocationsOpen = true
-        s = log(s, { type: 'OPEN_TWIST_ENVELOPE' }, `TWIST ENVELOPE #0 OPENED — The Convoy arrives. Provocations open.`)
-      }
-      return finalize(s)
-    }
-    case 'RESOLVE_PROVOCATION': {
-      if (!s.provocationsOpen) return finalize(s)
-      const cardId = s.provocationDeck.shift()
-      if (cardId) {
-        const card = getCard(cardId)
-        s.provocationDiscard.push(cardId)
-        s = applyCardEffects(s, card.effects)
-        s = log(s, action, `Provocation: ${card.title}`)
-      }
-      return finalize(s)
-    }
-    case 'OPEN_TWIST_ENVELOPE': {
-      s.twistEnvelopeOpened = true
-      s.provocationsOpen = true
-      return finalize(s)
-    }
-    case 'ADVANCE_ROUND': {
-      s.round += 1
-      // Reset per-round flags
-      for (const id of s.countryIds) {
-        let c = getCountry(s, id)
-        // Pending income from Invest pays out
-        for (const inc of c.pendingIncome) c = gainResource(c, inc.resource, inc.amount)
-        c = { ...c, pendingIncome: [] }
-        // Casualty reduction from Mobilize
-        c = { ...c, casualties: Math.max(0, c.casualties - c.pendingCasualtyReduction), pendingCasualtyReduction: 0 }
-        // Maintenance flags reset
-        c = { ...c, maintenanceActionsTaken: 0, maintenanceDone: false, specialAssetUsedThisRound: false, walkedOut: false }
-        s.countries[id] = c
-      }
-      // Resolve scheduled treaty transfers due this round (currentRound — already incremented)
-      for (const t of s.treaties) {
-        if (t.status !== 'binding') continue
-        for (const term of t.terms) {
-          if (term.kind === 'transfer' && term.dueRound === s.round) {
-            const from = getCountry(s, term.from)
-            const to = getCountry(s, term.to)
-            if (from.resources[term.resource] >= term.amount) {
-              s.countries[term.from] = spendResources(from, { [term.resource]: term.amount })
-              s.countries[term.to] = gainResource(to, term.resource, term.amount)
-            } else {
-              // Involuntary breach
-              t.status = 'broken-involuntary'
-              s.brokenTreaties.push({ ...t })
-              s.escalation += 1
-              s = log(s, { type: 'ADVANCE_ROUND' }, `Treaty ${t.id} broken (involuntary).`)
-            }
-          }
-        }
-      }
-      // Rotate first delegate
-      const idx = s.delegateOrder.indexOf(s.firstDelegate)
-      s.firstDelegate = s.delegateOrder[(idx + 1) % s.delegateOrder.length]
-      s.activeDelegate = s.firstDelegate
-      // Refill session track
-      const scenario = SCENARIOS[s.scenarioId]
-      s.sessionTrack = scenario.sessionPerRound
-      s.sessionMax = scenario.sessionPerRound
-      s.consecutiveYields = 0
-      s.phase = 'convention'
-      return finalize(s)
-    }
-
-    // ---- Debug ------------------------------------------------------
     case 'DEBUG_PATCH_COUNTRY': {
-      const c = getCountry(s, action.country)
-      const { resources: resPatch, ...rest } = action.patch
-      const next: CountryState = { ...c, ...rest }
-      if (resPatch) next.resources = { ...c.resources, ...resPatch }
-      s.countries[action.country] = next
-      s = log(s, action, `[debug] patched ${action.country}`)
-      return finalize(s)
-    }
-    case 'DEBUG_SET_PHASE':
-      s.phase = action.phase
-      return finalize(s)
-    case 'DEBUG_SET_ESCALATION':
-      s.escalation = action.value
-      return finalize(s)
-    case 'DEBUG_TRIGGER_TWIST':
-      s.twistEnvelopeOpened = true
-      s.provocationsOpen = true
-      return finalize(s)
-  }
-}
-
-// =====================================================================
-// Helpers
-// =====================================================================
-
-function beginMaintenance(s: GameState): GameState {
-  s.phase = 'maintenance'
-  for (const id of s.countryIds) {
-    const c = getCountry(s, id)
-    s.countries[id] = { ...c, maintenanceActionsTaken: 0, maintenanceDone: false }
-  }
-  return s
-}
-
-function applyCardEffects(s: GameState, effects: Effect[]): GameState {
-  for (const e of effects) {
-    switch (e.kind) {
-      case 'unrest-all':
-        for (const id of s.countryIds) {
-          const c = getCountry(s, id)
-          s.countries[id] = { ...c, unrest: Math.max(0, c.unrest + e.amount) }
-        }
-        break
-      case 'unrest-target':
-        for (const id of s.countryIds) {
-          const c = getCountry(s, id)
-          s.countries[id] = { ...c, unrest: Math.max(0, c.unrest + e.amount) }
-        }
-        break
-      case 'casualty-all':
-        for (const id of s.countryIds) {
-          const c = getCountry(s, id)
-          s.countries[id] = { ...c, casualties: Math.max(0, c.casualties + e.amount) }
-        }
-        break
-      case 'casualty-target': {
-        let target = s.countryIds[0]
-        let max = -Infinity
-        for (const id of s.countryIds) {
-          const c = getCountry(s, id)
-          if (c.military > max) {
-            max = c.military
-            target = id
-          }
-        }
-        const c = getCountry(s, target)
-        s.countries[target] = { ...c, casualties: c.casualties + e.amount }
-        break
+      const country = next.countries[action.country]
+      next.countries[action.country] = {
+        ...country,
+        resources: action.resources ? { ...country.resources, ...action.resources } : country.resources,
+        civilianPopulation: action.civilianPopulation ?? country.civilianPopulation,
+        military: action.military ?? country.military,
       }
-      case 'oil-all':
-        for (const id of s.countryIds) {
-          const c = getCountry(s, id)
-          s.countries[id] = { ...c, resources: { ...c.resources, oil: Math.max(0, c.resources.oil + e.amount) } }
-        }
-        break
-      case 'wheat-all':
-        for (const id of s.countryIds) {
-          const c = getCountry(s, id)
-          s.countries[id] = { ...c, resources: { ...c.resources, wheat: Math.max(0, c.resources.wheat + e.amount) } }
-        }
-        break
-      case 'capital-all':
-        for (const id of s.countryIds) {
-          const c = getCountry(s, id)
-          s.countries[id] = { ...c, resources: { ...c.resources, capital: Math.max(0, c.resources.capital + e.amount) } }
-        }
-        break
-      case 'humanitarian-corridor':
-        s.humanitarianCorridor = Math.max(0, s.humanitarianCorridor + e.amount)
-        break
-      case 'escalation':
-        s.escalation += e.amount
-        break
-      case 'narrative':
-      case 'convoy-warning':
-      case 'open-provocations':
-        break
+      return finalize(log(next, `[debug] patched ${country.name}`))
     }
+    case 'NEW_GAME':
+      return setupGame(action.scenarioId, action.seed)
   }
-  return s
-}
-
-function finalize(s: GameState): GameState {
-  s = checkAndApplyRedLines(s)
-  // Convention auto-adjourn conditions
-  if (s.phase === 'convention') {
-    if (s.sessionTrack <= 0 || s.consecutiveYields >= s.delegateOrder.length) {
-      s = beginMaintenance(s)
-    }
-  }
-  // Game-over check
-  if (!s.ending) {
-    const ending = resolveEnding(s)
-    if (ending) {
-      s.ending = ending
-      s.phase = 'ended'
-    }
-  }
-  return runInvariants(s)
 }

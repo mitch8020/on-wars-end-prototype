@@ -1,6 +1,6 @@
 // Client-side API helpers. All requests carry credentials so the
 // httpOnly identity cookie is sent.
-import type { Action, CountryId, GameState, ScenarioId } from '../game/types'
+import type { Action, CountryId, GameView, ScenarioId } from '../game/types'
 
 export type Identity = { id: string; name: string }
 
@@ -69,10 +69,10 @@ export const api = {
     return req<RoomView>(`/api/scenarios/${scenarioId}/leave`, { method: 'POST' })
   },
   getState(scenarioId: ScenarioId) {
-    return req<{ state: GameState | null; room: RoomView }>(`/api/scenarios/${scenarioId}/state`)
+    return req<{ state: GameView | null; room: RoomView }>(`/api/scenarios/${scenarioId}/state`)
   },
   dispatch(scenarioId: ScenarioId, action: Action) {
-    return req<{ state: GameState }>(`/api/scenarios/${scenarioId}/dispatch`, {
+    return req<{ state: GameView }>(`/api/scenarios/${scenarioId}/dispatch`, {
       method: 'POST',
       headers: j,
       body: JSON.stringify({ action }),

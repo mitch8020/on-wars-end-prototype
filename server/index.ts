@@ -17,9 +17,8 @@ import {
 } from './identity'
 import { claimSeat, dispatchAction, getGameState, leaveSeat, listScenarios, viewRoom } from './rooms'
 import { subscribe } from './sse'
-import type { Action, CountryId, ScenarioId } from '../src/game/types'
-import { isCountryId } from '../src/game/types'
-import { isScenarioId } from '../src/game/scenarios/scenario-0'
+import type { Action, CountryId } from '../src/game/types'
+import { isCountryId, isScenarioId } from '../src/game/types'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const ROOT = resolve(__dirname, '..')
@@ -187,7 +186,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, urlPath: str
     const sid = m[1]
     if (!isScenarioId(sid)) return notFound(res), true
     const p = await getPlayer(req)
-    const state = await getGameState(sid)
+    const state = await getGameState(sid, p?._id ?? null)
     const room = await viewRoom(sid, p?._id ?? null)
     return sendJson(res, 200, { state, room }), true
   }

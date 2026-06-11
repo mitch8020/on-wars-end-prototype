@@ -8,7 +8,7 @@ export default function Header() {
         <Link to="/" className="flex items-center gap-2 no-underline text-[var(--ink)]">
           <span className="seal" style={{ width: 28, height: 28, fontSize: '0.55rem' }}>OWE</span>
           <span className="display text-lg leading-none">On War&apos;s End</span>
-          <span className="kicker">v0.1</span>
+          <span className="kicker">v1.0</span>
         </Link>
         <div className="ml-auto flex items-center gap-4">
           <Link to="/" className="nav-link" activeProps={{ className: 'nav-link is-active' }}>

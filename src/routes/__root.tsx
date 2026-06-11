@@ -20,7 +20,7 @@ export const Route = createRootRoute({
         content: 'width=device-width, initial-scale=1',
       },
       {
-        title: "On War's End — Prototype",
+        title: "On War's End - v1 Prototype",
       },
     ],
     links: [

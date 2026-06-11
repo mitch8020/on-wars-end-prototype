@@ -1,143 +1,101 @@
 import { SCENARIOS } from './scenarios/scenario-0'
-import { getCountry } from './lookups'
-import type { CountryState, Ending, GameState } from './types'
+import type { Ending, GameState } from './types'
 
-export function checkRedLine(country: CountryState): { triggered: boolean; reason: string } {
-  if (country.redLineCrossed) return { triggered: true, reason: country.redLineCrossedReason ?? 'Red line crossed' }
-  switch (country.redLine.kind) {
-    case 'oil-zero':
-      if (country.resources.oil <= 0)
-        return { triggered: true, reason: `${country.name}'s fuel reserves collapsed` }
-      break
-    case 'unrest-at-least-5':
-      if (country.unrest >= 5)
-        return { triggered: true, reason: `${country.name}'s coalition fell to street unrest` }
-      break
-    case 'casualties-at-least-6':
-      if (country.casualties >= 6) return { triggered: true, reason: `${country.name}'s casualty count crossed the line` }
-      break
-    case 'capital-zero':
-      if (country.resources.capital <= 0) return { triggered: true, reason: `${country.name}'s treasury collapsed` }
-      break
-    case 'eastern-provinces-fall':
-      break
-  }
-  return { triggered: false, reason: '' }
+export const UNREST_MILITARY_MODIFIERS: Record<number, number> = {
+  0: -3,
+  1: -2,
+  2: -1,
+  3: 0,
+  4: 1,
+  5: 2,
+  6: 3,
+  7: 4,
 }
 
-export function checkAndApplyRedLines(state: GameState): GameState {
-  const next: GameState = { ...state, countries: { ...state.countries } }
-  for (const id of next.countryIds) {
-    const c = getCountry(next, id)
-    if (c.redLineCrossed) continue
-    const r = checkRedLine(c)
-    if (r.triggered) {
-      next.countries[id] = { ...c, redLineCrossed: true, redLineCrossedReason: r.reason }
-    }
-  }
-  return next
-}
-
-// Shared conditions for The Cold Border:
-// 1. Ceasefire signed by both belligerents
-// 2. Refugee Corridor holds >= 3 humanitarian markers (and is open)
-// 3. Each country's casualties <= 4
-// 4. No country's capital is 0
-export type SharedStatus = {
-  ceasefireSigned: boolean
-  humanitarianMet: boolean
-  casualtiesOk: boolean
-  capitalsOk: boolean
-  allMet: boolean
-}
-
-export function checkSharedConditions(state: GameState): SharedStatus {
+export function getMilitaryLossRequirement(state: Pick<GameState, 'scenarioId' | 'round' | 'globalUnrest'>): number {
   const scenario = SCENARIOS[state.scenarioId]
-  const ceasefireSigned = scenario.belligerents.every((pair) =>
-    state.treaties.some(
-      (t) =>
-        t.status === 'binding' &&
-        t.terms.some((term) => term.kind === 'ceasefire' && pair.every((p) => term.parties.includes(p))),
-    ),
-  )
-  const humanitarianMet = state.refugeeCorridorOpen && state.humanitarianCorridor >= scenario.humanitarianFloor
-  const casualtiesOk = state.countryIds.every((id) => getCountry(state, id).casualties <= scenario.casualtyMax)
-  const capitalsOk = state.countryIds.every((id) => getCountry(state, id).resources.capital >= 1)
-  return {
-    ceasefireSigned,
-    humanitarianMet,
-    casualtiesOk,
-    capitalsOk,
-    allMet: ceasefireSigned && humanitarianMet && casualtiesOk && capitalsOk,
-  }
+  const base = scenario.militaryLossBase[state.round]
+  return Math.max(0, base + UNREST_MILITARY_MODIFIERS[state.globalUnrest])
 }
 
-// Resolve the game-end state. Returns a non-null Ending if the game should end now.
-export function resolveEnding(state: GameState): Ending | null {
-  const scenario = SCENARIOS[state.scenarioId]
-
-  // Defeat: winter clock meets escalation
-  if (state.winterClock <= state.escalation) {
-    return { result: 'defeat', reason: 'Winter closed the pass.', epilogueId: 'defeat-winter' }
+export function canRevealTreatyToken(state: GameState, countryId: 'aravell' | 'tomerin'): boolean {
+  const country = state.countries[countryId]
+  if (country.treatyTokenRevealed) return false
+  if (countryId === 'aravell') {
+    return country.resources.oil >= 2 && country.resources.capital >= 2
   }
-  // Defeat: any capital at 0
-  for (const id of state.countryIds) {
-    const country = getCountry(state, id)
-    if (country.resources.capital <= 0) {
+  return country.resources.wheat >= 3 && state.globalUnrest <= 4
+}
+
+export function getImmediateLoss(state: GameState): Ending | null {
+  const scenario = SCENARIOS[state.scenarioId]
+  for (const countryId of state.countryOrder) {
+    const country = state.countries[countryId]
+    if (country.civilianPopulation <= 0) {
       return {
         result: 'defeat',
-        reason: `${country.name}'s treasury collapsed.`,
-        epilogueId: 'defeat-capital',
+        reason: `${country.name} reached 0 Civilian Population.`,
+        epilogue: scenario.endings.collapse,
       }
     }
-  }
-  // Defeat: all treaty tokens spent and no ceasefire
-  const allTokensSpent = state.countryIds.every((id) => getCountry(state, id).treatyTokens === 0)
-  const shared = checkSharedConditions(state)
-  if (allTokensSpent && !shared.ceasefireSigned) {
-    return { result: 'defeat', reason: 'No more seals. No ceasefire.', epilogueId: 'defeat-tokens' }
-  }
-  // Defeat: round limit
-  if (state.round > scenario.maxRounds) {
-    if (shared.allMet) {
-      // Fall through to victory check
-    } else {
-      return { result: 'defeat', reason: 'The clock ran out.', epilogueId: 'defeat-rounds' }
-    }
-  }
-
-  // If end-of-game has been declared (Call the Vote passed) or rounds finished:
-  const gameOverByVote = state.callTheVotePassed
-  const gameOverByRounds = state.round > scenario.maxRounds
-  if (!gameOverByVote && !gameOverByRounds) return null
-
-  // Victory checks
-  if (shared.allMet) {
-    const anyRedLine = state.countryIds.some((id) => getCountry(state, id).redLineCrossed)
-    if (anyRedLine) {
-      const redLineCountryId = state.countryIds.find((id) => getCountry(state, id).redLineCrossed)
-      if (!redLineCountryId) {
-        throw new Error('Shared conditions reported a crossed red line but no country was marked.')
-      }
-
-      const redLineCountry = getCountry(state, redLineCountryId)
+    if (country.military <= 0) {
       return {
-        result: 'stalemate',
-        reason: redLineCountry.redLineCrossedReason ?? 'A red line was crossed.',
-        epilogueId: 'stalemate',
+        result: 'defeat',
+        reason: `${country.name} reached 0 Military.`,
+        epilogue: scenario.endings.collapse,
       }
     }
-    return { result: 'victory', reason: 'The room held. The country held.', epilogueId: 'victory' }
   }
 
-  // Partial: ceasefire signed but corridor never opened / floor unmet
-  if (shared.ceasefireSigned && !shared.humanitarianMet) {
+  if (state.refugeePool > 10) {
     return {
-      result: 'partial',
-      reason: 'Ceasefire signed; the refugee corridor never met its floor.',
-      epilogueId: 'partial-no-corridor',
+      result: 'defeat',
+      reason: 'The Refugee Pool went above 10.',
+      epilogue: scenario.endings.collapse,
     }
   }
+  if (state.globalUnrest >= 7) {
+    return {
+      result: 'defeat',
+      reason: 'Global Unrest reached the end of the track.',
+      epilogue: scenario.endings.collapse,
+    }
+  }
+  if (state.countries.aravell.resources.oil <= 0) {
+    return {
+      result: 'defeat',
+      reason: "Aravell's Oil reached 0.",
+      epilogue: scenario.endings.collapse,
+    }
+  }
+  if (state.globalUnrest >= 6) {
+    return {
+      result: 'defeat',
+      reason: "Tomerin's hidden lose condition was triggered by Global Unrest reaching 6.",
+      epilogue: scenario.endings.collapse,
+    }
+  }
+  return null
+}
 
-  return { result: 'defeat', reason: 'Shared conditions unmet.', epilogueId: 'defeat-rounds' }
+export function getVictory(state: GameState): Ending | null {
+  const allTreatyTokensRevealed = state.countryOrder.every((countryId) => state.countries[countryId].treatyTokenRevealed)
+  if (!allTreatyTokensRevealed) return null
+  const immediateLoss = getImmediateLoss(state)
+  if (immediateLoss) return immediateLoss
+  return {
+    result: 'victory',
+    reason: 'Both countries revealed their Treaty Tokens during the Need Step.',
+    epilogue: SCENARIOS[state.scenarioId].endings.victory,
+  }
+}
+
+export function getFinalRoundLoss(state: GameState): Ending | null {
+  if (state.round < state.maxRounds) return null
+  if (state.countryOrder.every((countryId) => state.countries[countryId].treatyTokenRevealed)) return null
+  return {
+    result: 'defeat',
+    reason: 'Round 6 ended before both Treaty Tokens were revealed.',
+    epilogue: SCENARIOS[state.scenarioId].endings.finalRound,
+  }
 }

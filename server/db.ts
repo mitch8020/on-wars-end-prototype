@@ -60,7 +60,8 @@ function makeMemoryAdapter(): DbAdapter {
       },
     },
     rooms: {
-      async findByScenario(_scenarioId) {
+      async findByScenario(scenarioId) {
+        void scenarioId
         for (const room of roomsMap.values()) {
           if (room.status !== 'ended') return room
         }

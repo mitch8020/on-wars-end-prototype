@@ -1,94 +1,250 @@
-import type { CountryId, ScenarioId } from '../types'
-import { TUTORIAL_CRISIS, CONVOY_CARD_ID } from './crisis-tutorial'
-import { PROVOCATIONS } from './provocations'
+import type { CountryId, CountryState, EventCard, GlobalDisasterCard, ResourceBag, ScenarioId } from '../types'
 
-export type ScenarioDef = {
+export type ScenarioDefinition = {
   id: ScenarioId
   name: string
-  briefing: string
-  countries: CountryId[]
+  playerCount: number
   maxRounds: number
-  startingEscalation: number
-  startingWinterClock: number
-  sessionPerRound: number
-  treatyTokensPer: number
-  belligerents: CountryId[][] // pairs that need ceasefire
-  humanitarianFloor: number
-  casualtyMax: number // per country
-  twistEscalationTrigger: number
-  crisisDeckIds: string[] // ordered top->bottom (after seeding)
-  provocationDeckIds: string[]
-  epilogues: Record<string, string>
+  firstPlayer: CountryId
+  startingRefugeePool: number
+  startingGlobalUnrest: number
+  countries: CountryId[]
+  militaryLossBase: Record<number, number>
+  briefing: string
+  endings: {
+    victory: string
+    collapse: string
+    finalRound: string
+  }
 }
 
-// Build the deck per the scenario's setup procedure §3.5:
-// "Take 8 tutorial cards. Shuffle. Set top 3 aside. Slide [CONVOY] to position 4 from top.
-//  Place the 3 set-aside cards back on top in original order."
-// We replicate this deterministically (no shuffle, ordered fixed) so the prototype is reproducible
-// regardless of seed: the Convoy *will* sit at position 4 (index 3).
-function buildScenarioDeck(): string[] {
-  const ids = TUTORIAL_CRISIS.map((c) => c.id)
-  // Fixed ordering: [card0, card1, card2, CONVOY, card3, card4, card5, card6]
-  const without = ids.filter((id) => id !== CONVOY_CARD_ID)
-  if (without.length !== 7) throw new Error('Tutorial crisis deck is missing cards.')
-  return [without[0], without[1], without[2], CONVOY_CARD_ID, without[3], without[4], without[5], without[6]]
+export const RESOURCE_LABELS: Record<keyof ResourceBag, string> = {
+  capital: 'Capital',
+  wheat: 'Wheat',
+  steel: 'Steel',
+  oil: 'Oil',
 }
 
-export const SCENARIO_COLD_BORDER: ScenarioDef = {
-  id: 'cold-border',
-  name: 'The Cold Border',
-  briefing: `You stand at a window on the eleventh floor of a government hotel in a neutral city neither of you would have chosen. Outside, snow has been falling since the morning. Across the table sits the only other person in the building who can end this war, and you have not met them before today.
-
-Eleven months ago a patrol of yours and a patrol of theirs met by accident in a pass through the Vellan Mountains. Each side fired first. Each side has been firing first ever since.
-
-Your generals want one more season. Your treasury is begging you to come home with anything signed. The hospitals in the border towns ran out of clean linen four days ago.
-
-Your advisor sets a folder in front of you. "Three concessions you can make," she says. "Two you cannot. The minister was very clear."
-
-Winter is coming faster than the war.`,
-  countries: ['aravell', 'tomerin'],
-  maxRounds: 6,
-  startingEscalation: 2,
-  startingWinterClock: 10,
-  sessionPerRound: 4, // tutorial special: fixed at 4 (= n+2 for n=2 anyway)
-  treatyTokensPer: 3,
-  belligerents: [['aravell', 'tomerin']],
-  humanitarianFloor: 3,
-  casualtyMax: 4,
-  twistEscalationTrigger: 6,
-  crisisDeckIds: buildScenarioDeck(),
-  provocationDeckIds: PROVOCATIONS.map((p) => p.id),
-  epilogues: {
-    victory: `The Ceasefire is signed at four in the morning, in a hand both of you have to steady on the table to keep from shaking. There is no ceremony. There is no photograph. The radio operator at the border post puts down the receiver, walks outside, and lights a cigarette in the snow.
-
-In the southern pass, the refugee column begins to move again. The Vellan road is open. The hospitals in the border towns will not run out of linen this week. The Convoy, whoever it was, has turned around — there is nothing left for it to escalate.
-
-The war ended in a room. And both of you walked out of it.`,
-    stalemate: `The signatures are on the page. The pen is set down. The radiator clicks once and stops.
-
-Outside the room, the news has already arrived from the other capital. The treaty is still a treaty. The country that signed it is no longer the country that has to keep it. In a month the new government will denounce it. In six months the war will start again under a different name.
-
-Both of you stand and shake hands. Neither of you looks at the other.
-
-The shared conditions held. The country could not.`,
-    'partial-no-corridor': `The Ceasefire is signed. The fighting will stop in the pass. The hospitals will get linen by Tuesday.
-
-The refugee column on the southern road did not get an answer. The corridor was never opened. By the time anyone at the table thought to call the Motion, there were not enough Session steps left in any Convention to pass it.
-
-A win, technically.`,
-    'defeat-winter': `The radio cuts out around three in the morning and never comes back. The last word from the border post is *snow*. By dawn the Vellan Pass is impassable in both directions. The refugee column on the southern road has stopped moving.
-
-The war does not end this winter. It does not end next winter either.`,
-    'defeat-capital': `The economic ministry calls at five in the morning. By the time you have the receiver to your ear, your treasurer is already crying. The country across the table is, in this moment, doing better than yours. That is going to be very difficult to explain at home.`,
-    'defeat-tokens': `Six gold seals lie on the table between you. None of them are on a Ceasefire. There were promises to ship grain. There were promises to ship fuel. There was a promise about a refugee road. There was no promise about ending the war.`,
-    'defeat-rounds': `The folder is closed. The room is given back to whatever delegation needs it next. The war you came here to end is now someone else's war to end, later, with worse weather.`,
+export const COUNTRY_DEFINITIONS: Record<CountryId, CountryState> = {
+  aravell: {
+    id: 'aravell',
+    name: 'Aravell',
+    subtitle: 'The industrial north',
+    publicPressure:
+      'Aravell is likely to need Oil. It can survive a shortage for a little while, but it cannot make peace if the country believes the government let the lights go out.',
+    resources: { capital: 3, wheat: 4, steel: 3, oil: 1 },
+    civilianPopulation: 8,
+    military: 5,
+    treatyTokenRevealed: false,
+    hiddenWin: 'You may reveal your Treaty Token during the Need Step if you have at least 2 Oil and at least 2 Capital.',
+    hiddenLose: 'If your Oil reaches 0 at any point, the group loses.',
+    revealedConditions: {},
+  },
+  tomerin: {
+    id: 'tomerin',
+    name: 'Tomerin',
+    subtitle: 'The resource-rich south',
+    publicPressure:
+      'Tomerin is likely to need Wheat. It can provide Oil, but every concession will be judged by a public already near panic.',
+    resources: { capital: 3, wheat: 1, steel: 2, oil: 4 },
+    civilianPopulation: 8,
+    military: 5,
+    treatyTokenRevealed: false,
+    hiddenWin:
+      'You may reveal your Treaty Token during the Need Step if you have at least 3 Wheat and Global Unrest is 4 or lower.',
+    hiddenLose: 'If Global Unrest reaches 6 at any point, the group loses.',
+    revealedConditions: {},
   },
 }
 
-export const SCENARIOS: Record<ScenarioId, ScenarioDef> = {
-  'cold-border': SCENARIO_COLD_BORDER,
+export const EVENT_CARDS: EventCard[] = [
+  {
+    id: 'lose-wheat-production',
+    title: 'Lose 1 Wheat Production',
+    kind: 'lose-resource',
+    resource: 'wheat',
+    count: 3,
+    text: 'Lose 1 Wheat. This is the v1 fallback for scenarios without production tracks.',
+  },
+  {
+    id: 'lose-oil-production',
+    title: 'Lose 1 Oil Production',
+    kind: 'lose-resource',
+    resource: 'oil',
+    count: 3,
+    text: 'Lose 1 Oil. This is the v1 fallback for scenarios without production tracks.',
+  },
+  {
+    id: 'lose-steel-production',
+    title: 'Lose 1 Steel Production',
+    kind: 'lose-resource',
+    resource: 'steel',
+    count: 3,
+    text: 'Lose 1 Steel. This is the v1 fallback for scenarios without production tracks.',
+  },
+  {
+    id: 'lose-capital-production',
+    title: 'Lose 1 Capital Production',
+    kind: 'lose-resource',
+    resource: 'capital',
+    count: 3,
+    text: 'Lose 1 Capital. This is the v1 fallback for scenarios without production tracks.',
+  },
+  {
+    id: 'population-to-refugees',
+    title: 'Move 2 Population to the Refugee Pool',
+    kind: 'population-to-refugees',
+    amount: 2,
+    count: 6,
+    text: 'Move up to 2 Civilian Population from your country to the Refugee Pool.',
+  },
+  {
+    id: 'global-unrest-up',
+    title: 'Move Global Unrest +1',
+    kind: 'global-unrest',
+    amount: 1,
+    count: 6,
+    text: 'Increase Global Unrest by 1.',
+  },
+  {
+    id: 'global-unrest-down',
+    title: 'Move Global Unrest -1',
+    kind: 'global-unrest',
+    amount: -1,
+    count: 4,
+    text: 'Decrease Global Unrest by 1, to a minimum of 0.',
+  },
+  {
+    id: 'military-and-other-population',
+    title: "Lose 1 Military and Displace Another Player's Population",
+    kind: 'military-and-other-population-to-refugees',
+    count: 4,
+    text: "Lose 1 Military. Move 1 Civilian Population from the other player's country to the Refugee Pool.",
+  },
+  {
+    id: 'upgrade-1-resource',
+    title: 'Upgrade 1 Resource',
+    kind: 'upgrade',
+    amount: 1,
+    count: 8,
+    text: 'Choose one resource type and upgrade any number of cubes of that type to the next tier resource.',
+  },
+  {
+    id: 'upgrade-2-resources',
+    title: 'Upgrade 2 Resources',
+    kind: 'upgrade',
+    amount: 2,
+    count: 4,
+    text: 'Resolve up to two upgrade choices. The second choice may upgrade cubes created by the first.',
+  },
+  {
+    id: 'gain-1-resource',
+    title: 'Gain 1 of Any Resource',
+    kind: 'gain-resources',
+    amount: 1,
+    count: 10,
+    text: 'Gain 1 resource cube of your choice.',
+  },
+  {
+    id: 'gain-2-resources',
+    title: 'Gain 2 of Any Resources',
+    kind: 'gain-resources',
+    amount: 2,
+    count: 4,
+    text: 'Gain 2 resource cubes in any distribution.',
+  },
+  {
+    id: 'reveal-hidden-condition',
+    title: 'Reveal a Hidden Condition',
+    kind: 'reveal-condition',
+    count: 2,
+    text: 'Lose 1 Civilian Population or Military to show another player either your hidden win or hidden lose condition.',
+  },
+]
+
+export const GLOBAL_DISASTERS: GlobalDisasterCard[] = [
+  {
+    id: 'famine',
+    title: 'Famine',
+    kind: 'famine',
+    requirement: 5,
+    resource: 'wheat',
+    text: 'The table must contribute 5 Wheat during Resolution.',
+  },
+  {
+    id: 'energy-crisis',
+    title: 'Energy Crisis',
+    kind: 'energy-crisis',
+    requirement: 5,
+    resource: 'oil',
+    text: 'The table must contribute 5 Oil during Resolution.',
+  },
+  {
+    id: 'stock-market-crash',
+    title: 'Stock Market Crash',
+    kind: 'stock-market-crash',
+    requirement: 5,
+    resource: 'capital',
+    text: 'The table must contribute 5 Capital during Resolution.',
+  },
+  {
+    id: 'pandemic',
+    title: 'Pandemic',
+    kind: 'pandemic',
+    requirement: 8,
+    text: 'The table must contribute 8 Population using Civilian Population and/or Military.',
+  },
+]
+
+export const COLD_BORDER: ScenarioDefinition = {
+  id: 'cold-border',
+  name: 'Scenario 0 - The Cold Border',
+  playerCount: 2,
+  maxRounds: 6,
+  firstPlayer: 'aravell',
+  startingRefugeePool: 4,
+  startingGlobalUnrest: 3,
+  countries: ['aravell', 'tomerin'],
+  militaryLossBase: {
+    1: 3,
+    2: 3,
+    3: 4,
+    4: 4,
+    5: 5,
+    6: 6,
+  },
+  briefing:
+    'The war began in the Vellan Pass when two patrols met in bad weather and each side claimed the other fired first.\n\nMonths later, the border towns are exhausted. The hospitals are short on food and fuel. A refugee column waits on the southern road. Generals on both sides still argue that one more push will make the next negotiation easier.\n\nYou are not generals. You are diplomats.\n\nAravell and Tomerin both know the war has to end. Neither country can afford to look like it surrendered. Each of you has a private political line you cannot cross, and each of you needs something the other country can help provide.\n\nThe war can still end in a room. It will not end by accident.',
+  endings: {
+    victory:
+      'The signatures are not dramatic. No one cheers. The border radios go quiet one station at a time, and for the first time in months the silence is not frightening.\n\nIn Aravell, the factories stay lit. In Tomerin, bread lines shorten instead of spreading. The refugee road opens before the next storm.\n\nThe war ends because both countries found enough to survive peace.',
+    collapse:
+      'The room keeps talking after the decision has already been made elsewhere.\n\nA ministry fails. A regiment breaks. A city goes dark. A column of refugees moves one road farther from home.\n\nThe negotiators did not refuse peace. They simply ran out of country before they could sign it.',
+    finalRound:
+      'By morning, both delegations know the shape of the agreement they should have made.\n\nIt is clear in hindsight. The grain should have moved earlier. The fuel should not have been held back. Someone should have said the dangerous thing out loud before the final session.\n\nThe war continues, not because peace was impossible, but because it arrived one round too late.',
+  },
 }
 
-export function isScenarioId(value: string): value is ScenarioId {
-  return value in SCENARIOS
+export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
+  'cold-border': COLD_BORDER,
+}
+
+export function getEventCard(id: string): EventCard {
+  const card = EVENT_CARDS.find((candidate) => candidate.id === id)
+  if (!card) throw new Error(`Unknown event card: ${id}`)
+  return card
+}
+
+export function getGlobalDisasterCard(id: string): GlobalDisasterCard {
+  const card = GLOBAL_DISASTERS.find((candidate) => candidate.id === id)
+  if (!card) throw new Error(`Unknown Global Disaster card: ${id}`)
+  return card
+}
+
+export function buildEventDeckManifest(): string[] {
+  return EVENT_CARDS.flatMap((card) => Array.from({ length: card.count }, () => card.id))
+}
+
+export function buildColdBorderDisasterDeckManifest(): string[] {
+  return ['famine', 'famine', 'energy-crisis', 'energy-crisis', 'stock-market-crash', 'pandemic']
 }
